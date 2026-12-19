@@ -1,16 +1,15 @@
 {
-  "version": "v2.0.2",
-  "app_version": "2.0.2",
+  "version": "v2.0.3",
+  "app_version": "2.0.3",
   "channel": "stable",
   "repo": "https://github.com/TaterTotterson/Tater-Tube-Retro",
   "manifest_url": "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/pi-stable/update-manifest.json",
-  "binary_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/v2.0.2/Tater-Tube-v2.0.2-linux-arm64.tar.gz",
-  "source_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/archive/refs/tags/v2.0.2.tar.gz",
+  "binary_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/v2.0.3/Tater-Tube-v2.0.3-linux-arm64.tar.gz",
+  "source_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/archive/refs/tags/v2.0.3.tar.gz",
   "notes": [
-    "Movies, shows and games now use their regular library artwork. Tater\u2019s Picks can still show its optional pixel illustrations.",
-    "The spoken Startup greeting suggests something to watch and a game to play when both are available. A games-only library can get a Play suggestion on its own.",
-    "Update Tater Tube Server and Tater Tube Core for the new greeting. Select Make Fresh Picks in Core to generate it right away."
+    "The Sunset Arcade skyline is back behind the Tater Tube Retro logo on Raspberry Pi, handhelds, Steam Deck and Linux PCs.",
+    "On handhelds, let the menu open after updating. The sunset will appear the next time you turn on your device."
   ],
-  "binary_sha256": "4556c7db58ab9cf7baf0091b6387ffea70a60b42b70b2249debeb3ef8517c5d2",
-  "binary_bytes": 192734199
+  "binary_sha256": "6f11639a9e501fd210beee2f036cb09f44f2db968747f8b9cb20ff3640a2b7f7",
+  "binary_bytes": 192733981
 }
