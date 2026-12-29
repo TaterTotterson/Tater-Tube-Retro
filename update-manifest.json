@@ -1,15 +1,17 @@
 {
-  "version": "v2.0.3",
-  "app_version": "2.0.3",
+  "version": "v2.1.0",
+  "app_version": "2.1.0",
   "channel": "stable",
   "repo": "https://github.com/TaterTotterson/Tater-Tube-Retro",
   "manifest_url": "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/pi-stable/update-manifest.json",
-  "binary_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/v2.0.3/Tater-Tube-v2.0.3-linux-arm64.tar.gz",
-  "source_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/archive/refs/tags/v2.0.3.tar.gz",
+  "binary_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/v2.1.0/Tater-Tube-v2.1.0-linux-arm64.tar.gz",
+  "source_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/archive/refs/tags/v2.1.0.tar.gz",
   "notes": [
-    "The Sunset Arcade skyline is back behind the Tater Tube Retro logo on Raspberry Pi, handhelds, Steam Deck and Linux PCs.",
-    "On handhelds, let the menu open after updating. The sunset will appear the next time you turn on your device."
+    "Original Xbox and Xbox 360 now have their own Retro dashboards, with movies, TV, music, Game Center and Tater's Picks. The release ZIPs include PC Link companions and folders for your own emulators.",
+    "Xbox 360 adds a Tater Tube Guide with file browsing, installed games, recent games and apps. The Guide's row highlight follows your Retro color setting.",
+    "Across Raspberry Pi, handhelds, Steam Deck and Linux PCs, the full-width lists, page controls, Tube library menu and server-backed Over The Air screen make browsing more consistent.",
+    "Tater's Picks and Tape Deck improvements bring artwork, narration and smoother music playback to the console dashboards."
   ],
-  "binary_sha256": "6f11639a9e501fd210beee2f036cb09f44f2db968747f8b9cb20ff3640a2b7f7",
-  "binary_bytes": 192733981
+  "binary_sha256": "7be73e543b97375d3e075cd20c3a118d7032dab1814638b0d2fc15d5155624f1",
+  "binary_bytes": 192747911
 }
