@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#if !defined(HOST) && !defined(__XSDK__)
+#include <windows.h>
+#endif
 
 static uint16_t le16(const unsigned char *p)
 {
@@ -42,9 +45,15 @@ bool voice_prepare(const char *address, const char *token, const char *batch_id,
     if (!*token || (!*watch_id && !*game_id) || !safe_id(batch_id) ||
         !safe_id(watch_id) || !safe_id(game_id))
         return false;
+#if defined(HOST) || defined(__XSDK__)
     time_t now = time(NULL);
     struct tm *local = localtime(&now);
     int hour = local ? local->tm_hour : 12;
+#else
+    SYSTEMTIME local;
+    GetLocalTime(&local);
+    int hour = local.wHour < 24 ? local.wHour : 12;
+#endif
     char body[360];
     snprintf(body, sizeof(body),
              "{\"profile_id\":\"household\",\"briefing_kind\":\"watch_play\","

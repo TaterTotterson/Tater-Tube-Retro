@@ -54,6 +54,7 @@ For later Tater updates, use **Settings → System → Check For Updates**. Each
 model has its own update target and channel. The app and installer both reject
 packages for a different model or firmware base. OTA updates preserve settings,
 saves and the ROM cache. A base OS change requires a migration or fresh image.
+When a newer build is ready, **UPDATE** appears beside the clock.
 
 ### Startup
 

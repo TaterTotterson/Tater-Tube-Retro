@@ -75,7 +75,8 @@ class InstallSmoke(unittest.TestCase):
             subprocess.run([
                 "cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-DHOST", "-DTATER_MEDIA_ONLY",
                 "-Ixbox", "-Ixbox360", "-isystem", str(BEARSSL / "inc"), "-isystem", str(BEARSSL / "src"),
-                "xbox360/tests/god.c", "xbox/catalog.c", "xbox/http.c", *map(str, sources), *flags, "-o", str(test),
+                "xbox360/tests/god.c", "xbox360/arcade_install.c", "xbox360/paused_cache.c",
+                "xbox/catalog.c", "xbox/http.c", *map(str, sources), *flags, "-o", str(test),
             ], cwd=ROOT, check=True)
             with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
                 thread = Thread(target=server.serve_forever, daemon=True)
@@ -91,7 +92,7 @@ class InstallSmoke(unittest.TestCase):
                          [(0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 1, 0), (0, 1, CHUNK)])
         self.assertFalse(any(request[0] == 3 for request in requests))
         self.assertEqual([request for request in requests if request[0] == 4],
-                         [(4, 0, 0), (4, 1, 0), (4, 1, CHUNK)])
+                         [(4, 0, 0), (4, 1, 0), (4, 1, CHUNK)] * 2)
 
 
 if __name__ == "__main__":

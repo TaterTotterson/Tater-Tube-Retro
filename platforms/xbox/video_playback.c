@@ -1,7 +1,6 @@
 #include "ui.h"
 #include "video_playback.h"
 
-#include <SDL_image.h>
 #include <string.h>
 #ifndef HOST
 #include <hal/video.h>
@@ -148,13 +147,6 @@ void xbox_video_draw_channel_hud(void)
 static void fit(void)
 {
     int aspect_width = source.w, aspect_height = source.h;
-    if (video_format == XBOX_VIDEO_DVD_STANDARD) {
-        aspect_width = 4;
-        aspect_height = 3;
-    } else if (video_format == XBOX_VIDEO_DVD_WIDE) {
-        aspect_width = 16;
-        aspect_height = 9;
-    }
     target.w = SDL_min(display_width, display_height * aspect_width / aspect_height);
     target.h = target.w * aspect_height / aspect_width;
     target.x = (display_width - target.w) / 2;
@@ -180,14 +172,13 @@ bool xbox_video_open(XboxVideoFormat format)
         return video_xvid_open(format == XBOX_VIDEO_XVID_WIDE);
 #endif
     }
-    bool dvd = format != XBOX_VIDEO_LEGACY;
-    int width = dvd ? DVD_WIDTH : XBOX_VIDEO_WIDTH;
-    int height = dvd ? DVD_HEIGHT : XBOX_VIDEO_HEIGHT;
+    int width = XBOX_VIDEO_WIDTH;
+    int height = XBOX_VIDEO_HEIGHT;
 #ifdef HOST
     if (!texture || texture_format != format) {
         if (texture)
             SDL_DestroyTexture(texture);
-        texture = SDL_CreateTexture(screen, dvd ? SDL_PIXELFORMAT_RGB24 : SDL_PIXELFORMAT_RGB555,
+        texture = SDL_CreateTexture(screen, SDL_PIXELFORMAT_RGB555,
                                     SDL_TEXTUREACCESS_STREAMING, width, height);
         texture_format = format;
     }
@@ -319,27 +310,6 @@ static void expand_legacy_row(const uint16_t *input)
     }
 }
 
-static void expand_jpeg_row(const uint8_t *input)
-{
-    if (depth == 16) {
-        uint16_t converted[DVD_WIDTH];
-        for (int x = 0; x < source.w; ++x) {
-            const uint8_t *pixel = input + x * 3;
-            converted[x] = ((pixel[0] >> 3) << 11) | ((pixel[1] >> 2) << 5) | (pixel[2] >> 3);
-        }
-        for (int x = 0; x < target.w; ++x)
-            scanline.rgb565[x] = converted[columns[x]];
-    } else {
-        uint32_t converted[DVD_WIDTH];
-        for (int x = 0; x < source.w; ++x) {
-            const uint8_t *pixel = input + x * 3;
-            converted[x] = 0xff000000u | ((unsigned)pixel[0] << 16) |
-                           ((unsigned)pixel[1] << 8) | pixel[2];
-        }
-        for (int x = 0; x < target.w; ++x)
-            scanline.argb[x] = converted[columns[x]];
-    }
-}
 #endif
 
 static bool present(const uint8_t *pixels, int source_pitch)
@@ -360,10 +330,7 @@ static bool present(const uint8_t *pixels, int source_pitch)
         int row = source.y + y * source.h / target.h;
         if (row != previous) {
             const uint8_t *input = pixels + row * source_pitch;
-            if (video_format == XBOX_VIDEO_LEGACY)
-                expand_legacy_row((const uint16_t *)input);
-            else
-                expand_jpeg_row(input);
+            expand_legacy_row((const uint16_t *)input);
             previous = row;
         }
         memcpy(out, &scanline, (size_t)target.w * bytes);
@@ -381,46 +348,4 @@ bool xbox_video_frame(const uint16_t *pixels)
         fit_letterboxed_frame(pixels);
     ++frames;
     return present((const uint8_t *)pixels, XBOX_VIDEO_WIDTH * sizeof(*pixels));
-}
-
-static bool dvd_jpeg_header(const uint8_t *bytes, size_t size)
-{
-    if (size < 4 || bytes[0] != 0xff || bytes[1] != 0xd8)
-        return false;
-    // Check the baseline JPEG raster before SDL_image allocates a surface.
-    size_t pos = 2;
-    while (pos < size && bytes[pos++] == 0xff) {
-        while (pos < size && bytes[pos] == 0xff)
-            ++pos;
-        if (size - pos < 3)
-            return false;
-        uint8_t marker = bytes[pos++];
-        unsigned length = (bytes[pos] << 8) | bytes[pos + 1];
-        if (length < 2 || length > size - pos || marker == 0xda || marker == 0xd9)
-            return false;
-        if (marker == 0xc0)
-            return length >= 8 && bytes[pos + 2] == 8 && bytes[pos + 7] == 3 &&
-                   ((bytes[pos + 3] << 8) | bytes[pos + 4]) == DVD_HEIGHT &&
-                   ((bytes[pos + 5] << 8) | bytes[pos + 6]) == DVD_WIDTH;
-        pos += length;
-    }
-    return false;
-}
-
-bool xbox_video_jpeg(const void *bytes, size_t size)
-{
-    if (!dvd_jpeg_header(bytes, size))
-        return false;
-    SDL_RWops *input = SDL_RWFromConstMem(bytes, (int)size);
-    if (!input)
-        return false;
-    SDL_Surface *image = IMG_LoadJPG_RW(input);
-    SDL_RWclose(input);
-    if (!image)
-        return false;
-    bool ok = image->w == DVD_WIDTH && image->h == DVD_HEIGHT &&
-              image->format->format == SDL_PIXELFORMAT_RGB24 &&
-              present(image->pixels, image->pitch);
-    SDL_FreeSurface(image);
-    return ok;
 }

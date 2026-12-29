@@ -1,5 +1,6 @@
 #include "god.h"
 #include "god_storage.h"
+#include "paused_cache.h"
 #include "catalog.h"
 
 #include <bearssl_hash.h>
@@ -487,8 +488,84 @@ static bool empty_directory(const char *path)
     return empty;
 }
 
+static uint64_t allocated(uint64_t bytes, uint64_t block);
+
+// A paused download is reclaimable only when the cache contains exactly the
+// files Retro creates. Leave unknown files and partially published games alone.
+static uint64_t paused_bytes(const Paths *paths, const Record *record, uint64_t block)
+{
+    if (record->phase != DOWNLOADING || !absent(paths->header) || !absent(paths->data))
+        return 0;
+    DIR *cache = opendir(paths->cache);
+    if (!cache)
+        return 0;
+    bool safe = true;
+    struct dirent *entry;
+    while ((entry = readdir(cache))) {
+        const char *name = entry->d_name;
+        if (strcmp(name, ".") && strcmp(name, "..") && strcmp(name, "install.bin") &&
+            strcmp(name, "install.tmp") && strcmp(name, "header") && strcmp(name, "data")) {
+            safe = false;
+            break;
+        }
+    }
+    closedir(cache);
+    int64_t header = file_bytes(paths->staged_header);
+    if (!safe || header < 0 || header > record->game.sizes[0])
+        return 0;
+    uint64_t bytes = allocated((uint64_t)header, block);
+    DIR *data = opendir(paths->staged_data);
+    if (!data)
+        return errno == ENOENT ? bytes : 0;
+    while ((entry = readdir(data))) {
+        const char *name = entry->d_name;
+        if (!strcmp(name, ".") || !strcmp(name, ".."))
+            continue;
+        if (strncmp(name, "Data", 4) || strlen(name) != 8 || strspn(name + 4, "0123456789") != 4) {
+            safe = false;
+            break;
+        }
+        unsigned part = (unsigned)atoi(name + 4) + 1;
+        char path[PATH_BYTES];
+        snprintf(path, sizeof(path), "%.160s/%.8s", paths->staged_data, name);
+        int64_t size = file_bytes(path);
+        if (part >= record->game.count || size < 0 || size > record->game.sizes[part]) {
+            safe = false;
+            break;
+        }
+        bytes += allocated((uint64_t)size, block);
+    }
+    closedir(data);
+    return safe ? bytes : 0;
+}
+
+static bool discard_paused(const Paths *paths, Record *record)
+{
+    struct statvfs disk;
+    if (!drive_space(paths->drive, &disk) || !paused_bytes(paths, record, disk.f_frsize))
+        return false;
+    for (unsigned i = 0; i < record->game.count; ++i) {
+        char path[PATH_BYTES];
+        member_path(path, paths, true, i);
+        if (!remove_member(path))
+            return false;
+    }
+    if (rmdir(paths->staged_data) && errno != ENOENT)
+        return false;
+    char path[PATH_BYTES];
+    snprintf(path, sizeof(path), "%.160s/install.tmp", paths->cache);
+    if (!remove_member(path))
+        return false;
+    snprintf(path, sizeof(path), "%.160s/install.bin", paths->cache);
+    if (!remove_member(path))
+        return false;
+    return !rmdir(paths->cache) || errno == ENOENT;
+}
+
 static bool evict(const Paths *paths, Record *record)
 {
+    if (record->phase == DOWNLOADING)
+        return discard_paused(paths, record);
     const Manifest *game = &record->game;
     bool resuming = record->phase == EVICTING;
     if ((!resuming && record->phase != INSTALLED) ||
@@ -521,6 +598,8 @@ static uint64_t allocated(uint64_t bytes, uint64_t block)
 
 static uint64_t reclaimable(const Paths *paths, const Record *record, uint64_t block)
 {
+    if (record->phase == DOWNLOADING)
+        return paused_bytes(paths, record, block);
     if (record->phase != INSTALLED && record->phase != EVICTING)
         return 0;
     bool resuming = record->phase == EVICTING;
@@ -577,7 +656,7 @@ static const char *collect_candidates(const GodDrive *drive, const Key *current,
             Paths paths;
             Record record;
             make_paths(&paths, drive, &key);
-            if (!record_read(&paths, &key, &record))
+            if (!record_read(&paths, &key, &record) || record.phase == DOWNLOADING)
                 continue;
             uint64_t bytes = reclaimable(&paths, &record, block);
             if (!bytes)
@@ -599,6 +678,83 @@ static const char *collect_candidates(const GodDrive *drive, const Key *current,
     }
     closedir(titles);
     return NULL;
+}
+
+bool god_paused_collect(const GodDrive *drive, const char *exclude, uint64_t block,
+                        PausedInstall **list, size_t *count)
+{
+    char root[PATH_BYTES];
+    snprintf(root, sizeof(root), "%s" GOD_CACHE, drive->root);
+    DIR *titles = opendir(root);
+    if (!titles)
+        return errno == ENOENT;
+    struct dirent *title;
+    while ((title = readdir(titles))) {
+        Key key = {0};
+        if (strlen(title->d_name) != 8 || !hex_field(title->d_name, 9, 8))
+            continue;
+        strcpy(key.title, title->d_name);
+        char folder[PATH_BYTES];
+        snprintf(folder, sizeof(folder), "%.160s/%.8s", root, key.title);
+        DIR *games = opendir(folder);
+        if (!games)
+            continue;
+        struct dirent *entry;
+        while ((entry = readdir(games))) {
+            if (!hex_field(entry->d_name, sizeof(key.package), 8))
+                continue;
+            strcpy(key.package, entry->d_name);
+            Paths paths;
+            make_paths(&paths, drive, &key);
+            if (!strcmp(paths.cache, exclude))
+                continue;
+            Record record;
+            if (!record_read(&paths, &key, &record))
+                continue;
+            uint64_t bytes = paused_bytes(&paths, &record, block);
+            if (!bytes)
+                continue;
+            PausedInstall candidate = {.kind = PAUSED_GOD, .bytes = bytes};
+            strcpy(candidate.title, key.title);
+            strcpy(candidate.name, key.package);
+            strcpy(candidate.version, record.game.version);
+            candidate.age = record.last_use;
+            if (!candidate.age) {
+                char file[PATH_BYTES];
+                struct stat info;
+                snprintf(file, sizeof(file), "%.160s/install.bin", paths.cache);
+                if (!entry_stat(file, &info) && info.st_mtime > 0)
+                    candidate.age = (uint64_t)info.st_mtime * 1000;
+            }
+            if (!paused_cache_add(list, count, &candidate)) {
+                closedir(games);
+                closedir(titles);
+                return false;
+            }
+        }
+        closedir(games);
+    }
+    closedir(titles);
+    return true;
+}
+
+bool god_paused_remove(const GodDrive *drive, const PausedInstall *entry, uint64_t block)
+{
+    Key key = {0};
+    snprintf(key.title, sizeof(key.title), "%s", entry->title);
+    size_t package_length = strnlen(entry->name, sizeof(entry->name));
+    if (package_length >= sizeof(key.package))
+        return false;
+    memcpy(key.package, entry->name, package_length + 1);
+    if (entry->kind != PAUSED_GOD || !key_valid(&key))
+        return false;
+    Paths paths;
+    Record record;
+    make_paths(&paths, drive, &key);
+    return record_read(&paths, &key, &record) &&
+           !strcmp(record.game.version, entry->version) &&
+           paused_bytes(&paths, &record, block) == entry->bytes &&
+           discard_paused(&paths, &record);
 }
 
 static uint64_t remaining_space(const Manifest *game, const Paths *paths, uint64_t block, bool resume)
@@ -632,23 +788,37 @@ static const char *make_space(const Manifest *game, const Paths *paths, bool res
         return mkdirs(paths->staged_data) ? NULL : "Could not open the Xbox 360 install cache on this drive.";
     if (!allow_eviction)
         return "Space changed on the Xbox 360 install drive.";
+    PausedInstall *paused = NULL;
+    size_t paused_count = 0;
+    if (!paused_cache_list(paths->drive, paths->cache, block, &paused, &paused_count))
+        return "Could not read paused Xbox 360 downloads.";
     Candidate *candidates = NULL;
     size_t count = 0;
     const char *error = collect_candidates(paths->drive, &game->key, block, &candidates, &count);
     if (error) {
+        free(paused);
         free(candidates);
         return error;
     }
     if (count)
         qsort(candidates, count, sizeof(*candidates), least_recent);
     uint64_t potential = available;
-    size_t needed = 0;
-    for (; needed < count && potential < need; ++needed)
-        potential += candidates[needed].bytes;
+    for (size_t i = 0; i < paused_count && potential < need; ++i)
+        potential += paused[i].bytes;
+    for (size_t i = 0; i < count && potential < need; ++i)
+        potential += candidates[i].bytes;
     if (potential < need)
         error = "The drive cannot fit this game using Retro's install cache.";
     else if (!mkdirs(paths->staged_data))
         error = "Could not open the Xbox 360 install cache on this drive.";
+    for (size_t i = 0; !error && i < paused_count && available < need; ++i) {
+        if (!paused_cache_remove(paths->drive, &paused[i], block) ||
+            !drive_space(paths->drive, &disk)) {
+            error = "Could not remove an older paused Xbox 360 download.";
+            break;
+        }
+        available = (uint64_t)disk.f_bavail * block;
+    }
     for (size_t i = 0; !error && i < count && available < need; ++i) {
         Paths old;
         Record record;
@@ -660,6 +830,7 @@ static const char *make_space(const Manifest *game, const Paths *paths, bool res
         }
         available = (uint64_t)disk.f_bavail * block;
     }
+    free(paused);
     free(candidates);
     return error ? error : available < need ? "Could not free enough space for this game." : NULL;
 }
@@ -728,6 +899,7 @@ static const char *install_to_drive(const Server *server, Response *response, co
         memcpy(record.magic, record_magic, sizeof(record_magic));
         record.game = *game;
         record.phase = DOWNLOADING;
+        record.last_use = now_ms();
         if (!record_write(paths, &record))
             return "Could not save the Xbox 360 install record.";
     }

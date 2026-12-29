@@ -198,7 +198,7 @@ bool server_media(const Server *server, Response *response, const Row *row, Prog
     int n = row->action == SONG
           ? snprintf(path, sizeof(path), "%s%cretro_output=xbox-pcm-v1", row->link, separator)
           : snprintf(path, sizeof(path),
-                     "%s%cretro_output=xbox-avi-v1&retro_quality=dvd&retro_display=wide&retro_start=%u",
+                     "%s%cretro_output=xbox-avi-v1&retro_quality=dvd&retro_display=wide&retro_codec=mpeg4&retro_start=%u",
                      row->link, separator, row->action == MOVIE ? row->number : 0);
     if (n < 0 || (size_t)n >= sizeof(path))
         return server_error(response, "This media link is too long.");

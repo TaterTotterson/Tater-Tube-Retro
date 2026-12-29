@@ -380,7 +380,7 @@ jobs:
           if-no-files-found: error
 
   build-xbox360:
-    name: Build Xbox 360 release with MoonX360
+    name: Build Xbox 360 release with MoonX360 and Salvia
     needs: prepare
     runs-on: ubuntu-latest
     permissions:
@@ -390,10 +390,13 @@ jobs:
       - name: Build Xbox 360 installer
         env:
           XBOX360_MOONX360: "1"
+          XBOX360_SALVIA: "1"
         run: |
           XBOX360_OUTPUT_DIR="$PWD/out/xbox360-release" bash scripts/build-xbox360.sh
           mkdir -p xbox360-artifacts
           cp out/xbox360-release/Tater-Tube-Retro-Xbox360.zip "xbox360-artifacts/Tater-Tube-Retro-$GITHUB_REF_NAME-xbox360.zip"
+          cp out/xbox360-release/Tater-Tube-Retro-Xbox360/default.xex "xbox360-artifacts/Tater-Tube-Retro-$GITHUB_REF_NAME-xbox360.xex"
+          cp out/xbox360-release/Tater-Tube-Retro-Xbox360/retro-presence4.xex "xbox360-artifacts/Tater-Tube-Retro-$GITHUB_REF_NAME-xbox360-plugin.xex"
       - name: Stage the Xbox 360 installer in the draft release
         env:
           GH_TOKEN: ${{ github.token }}

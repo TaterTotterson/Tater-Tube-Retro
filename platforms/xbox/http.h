@@ -10,6 +10,8 @@ typedef struct {
     unsigned first_read_timeout;
     size_t pos, fill, chunk;
     uint64_t received, total;
+    uint32_t github_started;
+    bool github;
     bool chunked, ended, known, html;
     char output[24], version[80], sha256[65], error[112];
     Progress progress;

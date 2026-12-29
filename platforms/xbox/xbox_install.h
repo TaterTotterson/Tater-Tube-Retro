@@ -13,6 +13,7 @@ typedef struct {
     char drive;
     uint64_t bytes, last_played;
     unsigned index;
+    bool paused;
 } XboxInstallCandidate;
 
 bool xbox_install_path_valid(const char *path);

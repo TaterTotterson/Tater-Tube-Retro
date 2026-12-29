@@ -56,6 +56,8 @@ playback requires a server build with native Xbox output for Stream files.
 
 Open **Settings → Software Update** to check the latest stable release on
 [GitHub](https://github.com/TaterTotterson/Tater-Tube-Retro/releases/latest).
+Retro also checks quietly in the background and shows **UPDATE** beside the
+clock when a newer release is ready. Open Software Update to install it.
 The Xbox needs internet access and the correct date and time. When an update
 is available, select **Install update**. Retro verifies the download,
 replaces the launcher, and restarts. Your pairing, settings, games, emulators,
@@ -182,8 +184,9 @@ skipped with a notice. Keep the Xbox on a trusted network and use your own game 
    an interrupted install. **Installed** games can launch from the hard drive.
 
 Retro installs on E:, F: or G: when a drive has enough free space. When it
-needs more room, it removes Retro installs in order of when they were last
-played, oldest first. It stops as soon as the new game fits. Game saves and
+needs more room, it clears older paused Retro downloads on that drive first,
+then removes completed Retro installs in order of when they were last played,
+oldest first. It stops as soon as the new game fits. Game saves and
 games you installed yourself live outside this cache. A game can take more
 than 4 GB total as long as its individual files fit FATX.
 

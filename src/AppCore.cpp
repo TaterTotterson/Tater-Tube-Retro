@@ -573,6 +573,12 @@ AppCore::AppCore(const QString &appRoot, const QString &dataRoot, QObject *paren
     : QObject(parent), m_appRoot(appRoot), m_dataRoot(dataRoot)
 {
     m_updateNetwork = new QNetworkAccessManager(this);
+    m_backgroundUpdateTimer = new QTimer(this);
+    m_backgroundUpdateTimer->setObjectName(QStringLiteral("backgroundUpdateCheck"));
+    m_backgroundUpdateTimer->setSingleShot(true);
+    connect(m_backgroundUpdateTimer, &QTimer::timeout, this,
+            [this] { requestUpdateCheck(false); });
+    m_backgroundUpdateTimer->start(10000);
     if (handheldBuild()) {
         m_handheldUpdateTimer = new QTimer(this);
         m_handheldUpdateTimer->setInterval(250);
@@ -1779,9 +1785,34 @@ void AppCore::pollHandheldUpdate() {
     }
 }
 
+void AppCore::completeUpdateCheck(const QVariantMap &result) {
+    m_updateCheckInFlight = false;
+    if (result.value("ok").toBool()) {
+        const bool available = result.value("status").toString() == QLatin1String("available");
+        if (m_updateAvailable != available) {
+            m_updateAvailable = available;
+            emit updateAvailabilityChanged();
+        }
+    }
+    m_backgroundUpdateTimer->start(result.value("ok").toBool() ?
+                                   6 * 60 * 60 * 1000 : 15 * 60 * 1000);
+    const bool notify = m_updateCheckNotify;
+    m_updateCheckNotify = false;
+    if (notify)
+        emit updateCheckFinished(result);
+}
+
 void AppCore::checkForUpdates() {
-    m_checkedDesktopUpdate = {};
-    m_checkedHandheldUpdate = {};
+    requestUpdateCheck(true);
+}
+
+void AppCore::requestUpdateCheck(bool notify) {
+    if (m_updateCheckInFlight) {
+        m_updateCheckNotify |= notify;
+        return;
+    }
+    m_updateCheckInFlight = true;
+    m_updateCheckNotify = notify;
     QUrl url(updateManifestUrl());
     QVariantMap result = getUpdateInfo();
 
@@ -1789,7 +1820,7 @@ void AppCore::checkForUpdates() {
         result["ok"] = false;
         result["status"] = "error";
         result["message"] = "UPDATE MANIFEST URL IS INVALID.";
-        emit updateCheckFinished(result);
+        completeUpdateCheck(result);
         return;
     }
 
@@ -1812,7 +1843,7 @@ void AppCore::checkForUpdates() {
             result["status"] = "current";
             result["message"] = "NO HANDHELD UPDATES HAVE BEEN PUBLISHED YET.";
             reply->deleteLater();
-            emit updateCheckFinished(result);
+            completeUpdateCheck(result);
             return;
         }
         if (reply->error() != QNetworkReply::NoError || httpStatus >= 400) {
@@ -1821,7 +1852,7 @@ void AppCore::checkForUpdates() {
                 : reply->errorString().toUpper();
             result["message"] = QStringLiteral("UPDATE CHECK FAILED: %1").arg(detail);
             reply->deleteLater();
-            emit updateCheckFinished(result);
+            completeUpdateCheck(result);
             return;
         }
 
@@ -1832,7 +1863,7 @@ void AppCore::checkForUpdates() {
 
         if (manifestData.size() > 65536 || parseError.error != QJsonParseError::NoError || !doc.isObject()) {
             result["message"] = "UPDATE MANIFEST IS NOT VALID JSON.";
-            emit updateCheckFinished(result);
+            completeUpdateCheck(result);
             return;
         }
 
@@ -1841,7 +1872,7 @@ void AppCore::checkForUpdates() {
             QString error;
             if (!HandheldUpdate::validManifest(manifest, &error, handheldReleaseInfo())) {
                 result["message"] = error;
-                emit updateCheckFinished(result);
+                completeUpdateCheck(result);
                 return;
             }
             m_checkedHandheldUpdate = manifest;
@@ -1853,7 +1884,7 @@ void AppCore::checkForUpdates() {
             result["ok"] = true;
             result["status"] = newer ? "available" : "current";
             result["message"] = newer ? "A HANDHELD UPDATE IS READY." : "YOUR HANDHELD IS UP TO DATE.";
-            emit updateCheckFinished(result);
+            completeUpdateCheck(result);
             return;
         }
         const QString manifestVersion = manifest.value("version").toString();
@@ -1869,11 +1900,13 @@ void AppCore::checkForUpdates() {
                 || manifest.value("target") != "linux-x86_64"
                 || !QRegularExpression(QStringLiteral("^[a-f0-9]{64}$")).match(manifest.value("binary_sha256").toString()).hasMatch()) {
                 result["message"] = "THIS UPDATE IS NOT FOR STEAM DECK OR LINUX X86_64.";
-                emit updateCheckFinished(result);
+                completeUpdateCheck(result);
                 return;
             }
             if (compareVersions(latestVersion, appVersion()) > 0)
                 m_checkedDesktopUpdate = manifest;
+            else
+                m_checkedDesktopUpdate = {};
         }
         result["latestVersion"] = latestVersion;
         result["manifestVersion"] = manifestVersion;
@@ -1883,7 +1916,7 @@ void AppCore::checkForUpdates() {
 
         if (latestVersion.isEmpty() || manifestVersion.isEmpty() || (sourceArchive.isEmpty() && binaryArchive.isEmpty())) {
             result["message"] = "UPDATE MANIFEST IS MISSING VERSION OR ARCHIVE.";
-            emit updateCheckFinished(result);
+            completeUpdateCheck(result);
             return;
         }
 
@@ -1896,7 +1929,7 @@ void AppCore::checkForUpdates() {
             result["message"] = QStringLiteral("VERSION %1 IS CURRENT.").arg(appVersion());
         }
 
-        emit updateCheckFinished(result);
+        completeUpdateCheck(result);
     });
 }
 

@@ -32,6 +32,7 @@ class AppCore : public QObject {
     Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     Q_PROPERTY(bool steamBuild READ isSteamBuild CONSTANT)
     Q_PROPERTY(bool handheldBuild READ handheldBuild CONSTANT)
+    Q_PROPERTY(bool updateAvailable READ updateAvailable NOTIFY updateAvailabilityChanged)
     Q_PROPERTY(QStringList menuSoundPacks READ menuSoundPacks CONSTANT)
     Q_PROPERTY(QVariantMap sshInfo READ sshInfo NOTIFY sshInfoChanged)
     Q_PROPERTY(QVariantMap argonFanInfo READ argonFanInfo NOTIFY argonFanInfoChanged)
@@ -46,6 +47,7 @@ public:
     QString appVersion() const { return QCoreApplication::applicationVersion(); }
     bool isSteamBuild() const { return RuntimePlatform::steamBuild(); }
     bool handheldBuild() const { return RuntimePlatform::handheldBuild(); }
+    bool updateAvailable() const { return m_updateAvailable; }
     QString appRoot() const { return m_appRoot; }
     QString dataRoot() const { return m_dataRoot; }
     QVariantMap sshInfo() const { return m_sshInfo; }
@@ -133,6 +135,7 @@ signals:
     void moduleErrorOccurred(const QString &moduleId, const QString &message);
     void moduleAuthStateChanged(const QString &moduleId);
     void updateCheckFinished(const QVariantMap &result);
+    void updateAvailabilityChanged();
     void updateInstallFinished(const QVariantMap &result);
     void updateInstallProgress(const QVariantMap &state);
     void sshInfoChanged();
@@ -176,6 +179,8 @@ private:
     QString handheldUpdateHelper() const;
     QJsonObject handheldReleaseInfo() const;
     void pollHandheldUpdate();
+    void requestUpdateCheck(bool notify);
+    void completeUpdateCheck(const QVariantMap &result);
     QString taterServerApiUrl(const QString &path) const;
     QString taterServerToken() const;
     void scheduleTaterRecommendationsRetry();
@@ -196,6 +201,10 @@ private:
     QVariantMap m_sshInfo;
     QVariantMap m_argonFanInfo;
     QNetworkAccessManager *m_updateNetwork = nullptr;
+    QTimer *m_backgroundUpdateTimer = nullptr;
+    bool m_updateCheckInFlight = false;
+    bool m_updateCheckNotify = false;
+    bool m_updateAvailable = false;
     QTimer *m_handheldUpdateTimer = nullptr;
     QByteArray m_handheldUpdateState;
     QJsonObject m_checkedHandheldUpdate;

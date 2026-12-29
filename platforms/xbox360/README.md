@@ -17,8 +17,8 @@ and FFmpeg for video and audio.
    a six-digit code. Enter it on the Xbox 360 and select **Pair this Xbox 360**.
 4. Open **The Tube**, then **Movies and TV Shows**, choose a library, and
    select a title. Open **Game Center** for Xbox 360 games.
-5. To play ROMs, [install Salvia](#play-roms-through-salvia) separately. Retro's
-   ZIP includes MoonX360 for PC Link, but does not include Salvia or ROMs.
+5. To play ROMs or use PC Link, keep the bundled `salvia` and `pclink` folders
+   beside `default.xex`. Add your own ROMs and any required BIOS files.
 
 Use the D-pad or left stick to move and **A** to select. On the keypad, **X**
 erases and **Start** accepts the entry. In a list, **Left/Right** or **LB/RB**
@@ -44,7 +44,7 @@ token.
 | Public Access | Server YouTube playlists and TV Mode. TV Mode plays through each playlist as a channel. |
 | Tape Deck | Music libraries, albums and tracks, with album art, an animated cassette and a live frequency meter in the player. |
 | Game Center | Xbox 360 Games on Demand and Xbox Live Arcade from the server and installed HDD or USB content, installed Indie Games, and server ROMs launched through Salvia. Matching local packages appear once and say Play. |
-| PC Link | Opens the [MoonX360 companion](https://github.com/fransley2/MoonX360) bundled with the release. Pair the PC in MoonX360. A development build can also open a standalone copy at `Hdd1:\Apps\MoonX360\default.xex`. |
+| PC Link | Opens the [MoonX360 companion](https://github.com/fransley2/MoonX360) in the release's `pclink` folder. Pair the PC in MoonX360. If it is missing, Retro explains where to copy it. A standalone copy at `Hdd1:\Apps\MoonX360\default.xex` also works. |
 
 In the player, **A** pauses or resumes. **Up/Down** changes live channels.
 **Left/Right** skips tracks in Tape Deck and seeks by 30 seconds in local
@@ -88,12 +88,21 @@ port **2121** with username `tater` and password `xbox`. The shares are
 same local /24 network. FTP transfers are unencrypted, so use it on a trusted
 local network. Aurora's separate FTP server can remain on port 21.
 
+To update Retro, open **Settings → Software Update → Check GitHub for updates**.
+Retro also checks quietly in the background and shows **UPDATE** beside the
+clock when a newer release is ready. Open Software Update to install it.
+If a newer version is available, select **Install version …**. Retro downloads
+and checks the release, saves the previous build, then restarts. Keep
+`retro-update.xex` beside `default.xex`; both are in the Xbox 360 install ZIP.
+This updates Retro and its Guide/game activity plugin. Fully power-cycle the
+console after updating to load the new plugin. For a first install, copy the
+full ZIP contents.
+
 To test a new build without replacing the running app, upload
 `default-test.xex` beside `default.xex`, then choose **Software Update →
 Install uploaded test build**. The bundled `retro-update.xex` switches the
 files and restarts Retro. **Restore previous build** reverses the last test
-install. The version and manual Aurora update instructions are also shown in
-Software Update. Automatic GitHub download is not available in this 360 build.
+install.
 
 **Game Activity Plugin** loads automatically after pairing when the bundled
 `retro-presence4.xex` is present. It reads the active Xbox 360
@@ -118,6 +127,8 @@ release. The installer bundles the companion in `pclink`, with its licenses
 and notices. The matching source archive is in `sources` in the ZIP.
 Keep any existing `pclink/moonlight` folder when updating to preserve MoonX360
 settings and paired PCs.
+If you updated Retro over the air, copy `pclink` from the release ZIP once;
+the app update replaces the launcher but does not download companion apps.
 
 ## Install Xbox 360 games
 
@@ -146,54 +157,59 @@ remain in effect.
 
 Each Games on Demand download stays together on one drive under
 `Content\0000000000000000\<TitleID>\00007000`. Press **X** to refresh the game
-list after connecting or disconnecting a drive. If no drive has enough free
-space, Retro can remove its own older installs on that drive, oldest played
-first. Games you installed yourself are left alone. Tater Tube Server can
+list after connecting or disconnecting a drive. If space runs low, Retro
+clears older paused GoD and Arcade downloads on the selected drive first.
+GoD installs can then remove completed Retro-installed GoD packages, oldest
+played first. Arcade installs leave completed packages in place. Games you
+installed yourself are left alone. Tater Tube Server can
 serve package files directly or from TPAKs.
 
 ## Play ROMs through Salvia
 
-Salvia is a separate emulator frontend. Install it once to play the ROMs in
-your paired server's library:
+The release ZIP includes [Salvia](https://github.com/danibiker/Salvia) in
+`Tater-Tube-Retro-Xbox360/salvia`. Copy the complete Retro folder to
+`Hdd1:/Apps/` and leave Salvia's `default.xex`, `cores`, `config`, and assets
+inside `salvia`. Retro uses this bundled copy only; you do not need a
+separate emulator download. If you previously installed Salvia in
+`Hdd1:/Apps/Salvia`, copy any BIOS files you need into the bundled
+`salvia/system` folder. The older standalone folder is left untouched.
 
-1. Download the Xbox 360 package from the official
-   [Salvia releases](https://github.com/danibiker/Salvia/releases) and extract it.
-2. Copy its files to `Hdd1:/Apps/Salvia/`. Check that
-   `Hdd1:/Apps/Salvia/default.xex`, `Hdd1:/Apps/Salvia/cores/`, and
-   `Hdd1:/Apps/Salvia/config/` are directly inside that folder. Keep any other
-   files and folders supplied with Salvia beside them.
-3. Add your own BIOS or supporting files where Salvia requires them for a
-   system. Scan your ROM folders on Tater Tube Server, then open **Game Center**
-   in Retro and press **X** to refresh.
-4. Select a ROM. Retro downloads it into `Hdd1:/Apps/Salvia/roms/`, checks the
+1. Add your own BIOS or supporting files in `salvia/system` where Salvia
+   requires them for a system. Scan your ROM folders on Tater Tube Server,
+   then open **Game Center** in Retro and press **X** to refresh.
+2. Select a ROM. Retro downloads it into the bundled `salvia/roms/`, checks the
    download, and launches it with the matching Salvia core. Once downloaded,
    that game shows **Play**. Disc games and arcade sets may need their BIOS,
    parent set, or track files as well.
+
+If you have ROMs cached by an earlier Retro build in `Hdd1:/Apps/Salvia/roms`,
+you can copy that `roms` folder into Retro's bundled `salvia` folder, including
+its `.verified` files, or let Retro download selected games again.
 
 You do not need to copy your full ROM library to the Xbox 360; Retro fetches
 the game you select from your server.
 
 ## Credits
 
-Retro for Xbox 360 is built with [xSDK](https://github.com/xenosworks/xsdk).
+Retro for Xbox 360 is built with [xSDK](https://github.com/xenosworks/xsdk)
+and uses [Xvid](https://www.xvid.com/) for video playback.
 The release includes [MoonX360](https://github.com/fransley2/MoonX360) for PC
-Link. ROM playback launches your separate
-[Salvia](https://github.com/danibiker/Salvia) installation. The release ZIP
-includes licenses and notices for bundled components, plus MoonX360's matching
-source archive.
+Link and [Salvia](https://github.com/danibiker/Salvia) for ROMs. It includes
+licenses, notices, MoonX360's matching source archive, and a link to Salvia's
+tagged source. Salvia's menu music is omitted.
 
 ## Build and test from source
 
 Run `bash scripts/build-xbox360.sh` with Docker to build locally. The first
 build compiles the xSDK PowerPC toolchain; Docker keeps it for later builds.
 
-To include MoonX360 as the release does, run
-`XBOX360_MOONX360=1 bash scripts/build-xbox360.sh`. The builder writes
+To include both companions as the release does, run
+`XBOX360_MOONX360=1 XBOX360_SALVIA=1 bash scripts/build-xbox360.sh`. The builder writes
 `out/xbox360/Tater-Tube-Retro-Xbox360.zip`.
 
 Run `python3 platforms/xbox360/tests/smoke.py` on a host with a C compiler,
 SDL2 development headers, and FFmpeg. It checks pairing, saved settings,
-module catalogs, stream negotiation, and parsing 480p MJPEG and PCM streams,
+module catalogs, stream negotiation, and parsing 480p Xvid and PCM streams,
 including a truncated stream.
 
 Run `python3 platforms/xbox360/tests/god_smoke.py` to check GoD block

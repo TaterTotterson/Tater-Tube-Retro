@@ -22,6 +22,7 @@ typedef struct {
     int count, selected, scroll;
     bool library, section_panel;
     bool picks, speaking;
+    bool update_available;
     int pick_watch, pick_play;
     UiPanel panel;
     const char *keys, *entry;
@@ -50,6 +51,7 @@ void ui_clear_cover(void);
 void ui_close(void);
 const void *ui_draw(const UiView *view, const UiProgress *progress, const char *clock);
 const void *ui_tape(const Row *track, int index, int track_count, unsigned seconds,
-                    const unsigned levels[TAPE_BANDS], bool paused, const char *clock);
+                    const unsigned levels[TAPE_BANDS], bool paused, const char *clock,
+                    bool update_available);
 
 #endif

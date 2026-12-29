@@ -22,9 +22,10 @@ class ClientSmoke(unittest.TestCase):
     def test_pair_browse_and_read_stream(self):
         avi = subprocess.check_output([
             "ffmpeg", "-hide_banner", "-loglevel", "error",
-            "-f", "lavfi", "-i", "testsrc2=size=720x480:rate=15",
+            "-f", "lavfi", "-i", "testsrc2=size=720x480:rate=24",
             "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-            "-t", "1", "-c:v", "mjpeg", "-threads:v", "1", "-pix_fmt", "yuvj420p",
+            "-t", "1", "-c:v", "mpeg4", "-threads:v", "1", "-vtag", "XVID",
+            "-bf", "0", "-pix_fmt", "yuv420p",
             "-c:a", "pcm_s16le", "-f", "avi", "pipe:1",
         ])
         requests = []
@@ -167,12 +168,12 @@ class ClientSmoke(unittest.TestCase):
                 elif self.path in (
                     "/api/test/movie", "/api/test/truncated",
                     "/api/tater/tv/channel/2/stream?retro_output=xbox-avi-v1&retro_quality=dvd"
-                    "&retro_display=wide&retro_start=0",
+                    "&retro_display=wide&retro_codec=mpeg4&retro_start=0",
                 ):
                     data = avi[:len(avi) // 2] if self.path.endswith("truncated") else avi
                     self.send_response(200)
                     self.send_header("Transfer-Encoding", "chunked")
-                    self.send_header("X-Tater-Output", "xbox-dvd-16x9-v1")
+                    self.send_header("X-Tater-Output", "xbox-xvid-16x9-v1")
                     self.end_headers()
                     for pos in range(0, len(data), 997):
                         chunk = data[pos:pos + 997]

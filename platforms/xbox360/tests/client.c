@@ -11,7 +11,7 @@ static unsigned char packet[AVI_PACKET_LIMIT];
 static void check_stream(const Server *server, const char *path, bool truncated)
 {
     assert(stream_request(&response, server->address, server->token, path, NULL));
-    assert(!strcmp(response.output, "xbox-dvd-16x9-v1"));
+    assert(!strcmp(response.output, "xbox-xvid-16x9-v1"));
     AviReader reader = {.response = &response};
     unsigned frames = 0;
     size_t samples = 0;
@@ -19,7 +19,7 @@ static void check_stream(const Server *server, const char *path, bool truncated)
         size_t size;
         AviPacket kind = avi_read(&reader, packet, &size);
         if (kind == AVI_VIDEO) {
-            assert(size > 2 && packet[0] == 0xff && packet[1] == 0xd8);
+            assert(size > 4 && packet[0] == 0x00 && packet[1] == 0x00);
             ++frames;
         } else if (kind == AVI_AUDIO) {
             samples += size / 4;
@@ -29,7 +29,7 @@ static void check_stream(const Server *server, const char *path, bool truncated)
         }
     }
     if (!truncated) {
-        assert(frames == 15);
+        assert(frames == 24);
         assert(samples == 48000);
     }
     disconnect(&response);
@@ -80,7 +80,7 @@ static void check_modules(const Server *server)
     assert(count == 1 && rows[0].action == LIVE && rows[0].number);
     assert(!strcmp(rows[0].detail, "Afternoon Feature"));
     assert(server_media(server, &response, &rows[0], NULL));
-    assert(!strcmp(response.output, "xbox-dvd-16x9-v1"));
+    assert(!strcmp(response.output, "xbox-xvid-16x9-v1"));
     /* Read to the end before closing, as the real player does. */
     AviReader reader = {.response = &response};
     size_t size;
@@ -178,6 +178,6 @@ int main(int argc, char **argv)
     check_stream(&server, "/api/test/truncated", true);
     check_modules(&server);
     clear_cached_rows();
-    puts("Xbox 360 pairing, module catalogs, stream negotiation and 480p AVI demux passed");
+    puts("Xbox 360 pairing, module catalogs, stream negotiation and Xvid AVI demux passed");
     return 0;
 }

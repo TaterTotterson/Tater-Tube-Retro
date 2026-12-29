@@ -24,6 +24,7 @@ AviPacket avi_read(AviReader *reader, unsigned char packet[AVI_PACKET_LIMIT], si
                 return AVI_ERROR;
             reader->riff = true;
             reader->movi = false;
+            ++reader->streams;
             continue;
         }
         if (!reader->riff)

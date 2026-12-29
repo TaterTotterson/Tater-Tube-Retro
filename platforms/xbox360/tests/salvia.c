@@ -27,6 +27,26 @@ bool save_game_file(Response *r, const char *version, unsigned size, const char 
 
 int main(void)
 {
+#ifdef TEST_SALVIA_LOCATIONS
+    assert(!mkdir("game:", 0700));
+    assert(!mkdir("game:/salvia", 0700));
+    FILE *bundled = fopen("game:/salvia/default.xex", "wb");
+    assert(bundled && !fclose(bundled));
+    const char *executable = salvia_executable();
+    assert(executable && !strcmp(executable, "game:/salvia/default.xex"));
+    assert(emulator_installed(&xbox_emulators[0]));
+    assert(!mkdir("hdd:", 0700));
+    assert(!mkdir("hdd:/Apps", 0700));
+    assert(!mkdir("hdd:/Apps/Salvia", 0700));
+    FILE *external = fopen("hdd:/Apps/Salvia/default.xex", "wb");
+    assert(external && !fclose(external));
+    executable = salvia_executable();
+    assert(executable && !strcmp(executable, "game:/salvia/default.xex"));
+    assert(!remove("game:/salvia/default.xex"));
+    assert(!salvia_available());
+    assert(!emulator_installed(&xbox_emulators[0]));
+    puts("Bundled Salvia is the only executable path");
+#else
     assert(!mkdir("salvia", 0700));
     FILE *file = fopen("salvia/default.xex", "wb");
     assert(file && !fclose(file));
@@ -44,7 +64,7 @@ int main(void)
     char data[512];
     assert(!salvia_prepare(&server, &response, &rom, 0, NULL, data));
     assert(salvia_cached(&rom, 0));
-    assert(!strcmp(data, "--core=Snes9x2010|.\\salvia\\roms\\snes\\aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\Sample.sfc"));
+    assert(!strcmp(data, "--core=Snes9x2010|game:\\roms\\snes\\aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\Sample.sfc"));
     strcpy(rom.version, "v3");
     assert(!salvia_cached(&rom, 0));
     strcpy(rom.version, "v2");
@@ -54,5 +74,6 @@ int main(void)
     assert(strstr(data, "Bugs Bunny Crazy Castle_ The (USA).nes"));
     assert(salvia_cached(&rom, 1));
     puts("Salvia ROM install and launch data passed");
+#endif
     return 0;
 }

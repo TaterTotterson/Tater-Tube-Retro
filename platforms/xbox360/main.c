@@ -13,6 +13,7 @@
 #include "menu_sound.h"
 #include "menu_repeat.h"
 #include "options.h"
+#include "ota.h"
 #include "platform_libc.h"
 #include "playback.h"
 #include "salvia.h"
@@ -35,6 +36,7 @@
 
 #define SETTINGS_PATH "game:\\retro360.cfg"
 #define OPTIONS_PATH "game:\\retro360-options.cfg"
+#define GUIDE_VERSION_PATH "game:/retro-version.txt"
 #define ARRAY_COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
 enum { PAGE_LIMIT = 12, ART_SETTLE_MS = 400, ART_TIMEOUT_MS = 750 };
@@ -100,7 +102,7 @@ static const Row settings_rows[] = {
     {.title = "Tater Tube Server", .action = PAIR, .detail = "Manage the server pairing."},
     {.title = "File Browser", .action = FILE_BROWSER, .detail = "Browse storage and open Xbox 360 apps."},
     {.title = "FTP File Transfer", .action = FTP_SETTINGS, .detail = "Transfer files on your local network."},
-    {.title = "Software Update", .action = UPDATE_SETTINGS, .detail = "View the build and update instructions."},
+    {.title = "Software Update", .action = UPDATE_SETTINGS, .detail = "Check GitHub for a new build."},
     {.title = "Features", .action = FEATURES, .detail = "Choose which sections appear on Home."},
     {.title = "Highlight Color", .action = THEME, .detail = "Choose a menu accent color."},
     {.title = "Menu Sounds", .action = SOUNDS, .detail = "Choose a sound pack or turn sounds off."},
@@ -117,7 +119,7 @@ static Page pages[PAGE_LIMIT];
 static unsigned depth;
 static Menu menu;
 static Edit editing;
-static int home_selection, tube_selection, settings_selection, pair_selection, key_selection;
+static int home_selection, unpaired_selection, tube_selection, settings_selection, pair_selection, key_selection;
 static int option_selection, settings_scroll, option_scroll;
 static Row option_rows[12], visible_home[ARRAY_COUNT(home_rows)];
 static UiArt visible_home_art[ARRAY_COUNT(home_art)];
@@ -169,6 +171,15 @@ static int playback_seek;
 static bool seekable;
 static bool paused;
 static char pending_update;
+static Xbox360Update available_update;
+static bool update_checked;
+static struct {
+    pthread_mutex_t mutex;
+    Xbox360Update result;
+    int state;
+    bool ok;
+    uint32_t deadline, next;
+} update_probe = {.mutex = PTHREAD_MUTEX_INITIALIZER};
 static unsigned music_seconds, music_levels[TAPE_BANDS];
 
 static void push_page(Action action, const char *title, const char *path, const char *context, UiArt art);
@@ -323,7 +334,7 @@ static int home_count(void)
 {
     int visible = 0;
     for (unsigned i = 0; i < ARRAY_COUNT(home_rows); ++i) {
-        if ((options.hidden & home_masks[i]) || (i == ARRAY_COUNT(home_rows) - 1 && !pc_link) ||
+        if ((options.hidden & home_masks[i]) ||
             (i == 0 && !picks_visible))
             continue;
         visible_home[visible] = home_rows[i];
@@ -402,6 +413,76 @@ static bool finish_picks_visibility(void)
     return changed;
 }
 
+static bool update_probe_progress(size_t received, size_t total)
+{
+    (void)received;
+    (void)total;
+    return (int32_t)(SDL_GetTicks() - update_probe.deadline) < 0;
+}
+
+static void *check_update_worker(void *unused)
+{
+    (void)unused;
+    Xbox360Update result;
+    bool ok = !xbox360_check_update(&result, update_probe_progress);
+    pthread_mutex_lock(&update_probe.mutex);
+    update_probe.result = result;
+    update_probe.ok = ok;
+    update_probe.state = 2;
+    pthread_mutex_unlock(&update_probe.mutex);
+    return NULL;
+}
+
+static bool finish_update_check(uint32_t now)
+{
+    pthread_mutex_lock(&update_probe.mutex);
+    bool done = update_probe.state == 2;
+    bool ok = update_probe.ok;
+    if (done) {
+        if (ok) {
+            available_update = update_probe.result;
+            update_checked = true;
+        }
+        update_probe.next = now + (ok ? 6u * 60u * 60u * 1000u : 15u * 60u * 1000u);
+        update_probe.state = 0;
+    }
+    pthread_mutex_unlock(&update_probe.mutex);
+    if (done)
+        xsdk_log_write("Background GitHub check: %s", ok ?
+                       (xbox360_update_newer(available_update.version, XBOX360_VERSION) ?
+                        "new release available" : "up to date") : "unavailable");
+    return done && ok;
+}
+
+static bool update_check_running(void)
+{
+    pthread_mutex_lock(&update_probe.mutex);
+    bool running = update_probe.state == 1;
+    pthread_mutex_unlock(&update_probe.mutex);
+    return running;
+}
+
+static void start_update_check(uint32_t now)
+{
+    pthread_mutex_lock(&update_probe.mutex);
+    if (update_probe.state || (int32_t)(now - update_probe.next) < 0) {
+        pthread_mutex_unlock(&update_probe.mutex);
+        return;
+    }
+    update_probe.deadline = now + 15000;
+    update_probe.state = 1;
+    pthread_mutex_unlock(&update_probe.mutex);
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, check_update_worker, NULL)) {
+        pthread_mutex_lock(&update_probe.mutex);
+        update_probe.state = 0;
+        update_probe.next = now + 15u * 60u * 1000u;
+        pthread_mutex_unlock(&update_probe.mutex);
+        return;
+    }
+    (void)pthread_detach(thread);
+}
+
 static void option_row(const char *title, Action action, const char *detail, unsigned number)
 {
     option_rows[option_count++] = (Row){.title = title, .action = action, .detail = detail, .number = number};
@@ -418,7 +499,8 @@ static const char *option_heading(void)
     case MENU_UPDATES: return "Software Update";
     case MENU_CONTROLS: return "Controls";
     case MENU_FORGET_SERVER: return "Forget Server";
-    case MENU_UPDATE_CONFIRM: return pending_update == 'R' ? "Restore Build" : "Install Test Build";
+    case MENU_UPDATE_CONFIRM: return pending_update == 'R' ? "Restore Build" :
+                                     pending_update == 'G' ? "Install Update" : "Install Test Build";
     default: return "Settings";
     }
 }
@@ -464,15 +546,18 @@ static void fill_options(void)
         break;
     case MENU_UPDATES:
         option_row("Installed version", FTP_DETAIL, XBOX360_VERSION, 0);
+        option_row("Check GitHub for updates", UPDATE_CHECK,
+                   update_checked ? "Checked" : "Download the latest release details.", 0);
+        if (update_checked && xbox360_update_newer(available_update.version, XBOX360_VERSION)) {
+            static char update_label[64];
+            snprintf(update_label, sizeof(update_label), "Install version %s", available_update.version);
+            option_row(update_label, UPDATE_INSTALL, "Download, verify and restart Retro.", 0);
+        }
         option_row("Install uploaded test build", UPDATE_TEST,
                    "Upload default-test.xex into Retro's folder, then select this.", 0);
         if (regular_file("game:/default-backup.xex"))
             option_row("Restore previous build", UPDATE_RESTORE,
                        "Restore the build saved before the last test install.", 0);
-        option_row("Update from Aurora", FTP_DETAIL,
-                   "Replace default.xex in Retro's folder, then launch it again.", 0);
-        option_row("Transfer through FTP", FTP_DETAIL,
-                   "Enable FTP here or use Aurora's FTP server to upload the new build.", 0);
         break;
     case MENU_CONTROLS:
         option_row("Move", INFO, "D-pad or left stick", 0);
@@ -526,13 +611,16 @@ static bool draw_menu(bool dirty)
     if (!dirty)
         return blit_present(&menu_blit, width, height, NULL);
 
-    UiView view = {.action = "Open", .back = "Back", .notice = status};
+    UiView view = {.action = "Open", .back = "Back", .notice = status,
+                   .update_available = update_checked &&
+                       xbox360_update_newer(available_update.version, XBOX360_VERSION)};
     Row pair_rows[] = {
         {.title = "Server address", .action = ENTER_HOST},
         {.title = "Pairing code", .action = ENTER_PIN},
         {.title = "Pair this Xbox 360", .action = CONNECT},
         {.title = "Forget this server", .action = UNPAIR},
     };
+    Row offline_rows[] = {setup, home_rows[ARRAY_COUNT(home_rows) - 1]};
     char masked[sizeof(pin)] = "";
     if (depth) {
         const Page *page = &pages[depth - 1];
@@ -601,9 +689,14 @@ static bool draw_menu(bool dirty)
         view.back = "Settings";
         view.section_panel = true;
         if (!server.token[0]) {
-            view.list = &setup;
-            view.count = 1;
-            view.panel = (UiPanel){setup.title, "Connect to your library to watch and play.", UI_ART_PC};
+            view.list = offline_rows;
+            view.count = options.hidden & HIDE_PC_LINK ? 1 : 2;
+            if (unpaired_selection >= view.count)
+                unpaired_selection = 0;
+            view.selected = unpaired_selection;
+            view.panel = unpaired_selection ?
+                         (UiPanel){offline_rows[1].title, offline_rows[1].detail, UI_ART_PC} :
+                         (UiPanel){setup.title, "Connect to your library to watch and play.", UI_ART_PC};
         } else {
             view.count = home_count();
             view.list = visible_home;
@@ -639,7 +732,8 @@ static bool draw_menu(bool dirty)
 static void draw_work(void)
 {
     work.pulse = last_work_frame / 100;
-    UiView view = {0};
+    UiView view = {.update_available = update_checked &&
+                   xbox360_update_newer(available_update.version, XBOX360_VERSION)};
     blit_present(&menu_blit, width, height, ui_draw(&view, &work, clock_text));
 }
 
@@ -672,6 +766,13 @@ static bool game_progress(uint64_t received, uint64_t total)
         work.title = install_progress_title;
     }
     return work_progress(0, 0);
+}
+
+static bool update_progress(size_t received, size_t total)
+{
+    work.received = received;
+    work.total = total;
+    return work_progress(received, total);
 }
 
 static void report_rom_launch(const char *id)
@@ -707,7 +808,7 @@ static void launch_rom(Row *row)
     menu_sound_stop();
     begin_work("Starting emulator", row->title, false);
     close_display();
-    xsdk_launch("hdd:/Apps/Salvia/default.xex", launch_data, strlen(launch_data) + 1);
+    xsdk_launch(salvia_executable(), launch_data, strlen(launch_data) + 1);
     if (open_display())
         message("Salvia could not start this ROM.");
 }
@@ -1104,6 +1205,19 @@ static bool regular_file(const char *path)
     return stat(path, &info) == 0 && S_ISREG(info.st_mode);
 }
 
+static void publish_guide_version(void)
+{
+    static const char record[] = "TTRV1 " XBOX360_VERSION "\n";
+    FILE *file = fopen(GUIDE_VERSION_PATH, "wb");
+    if (!file) {
+        xsdk_log_write("Retro Guide: could not open installed-version record");
+        return;
+    }
+    bool written = fwrite(record, 1, sizeof(record) - 1, file) == sizeof(record) - 1;
+    if (fclose(file) || !written)
+        xsdk_log_write("Retro Guide: could not save installed-version record");
+}
+
 static const char *find_pc_link(void)
 {
     static const char *const paths[] = {"game:/pclink/default.xex", "hdd:/Apps/MoonX360/default.xex"};
@@ -1127,11 +1241,22 @@ static void launch_app(const char *path, const char *title)
         message("The Xbox 360 app could not be opened.");
 }
 
+static void open_pc_link(void)
+{
+    pc_link = find_pc_link();
+    if (pc_link)
+        launch_app(pc_link, "PC Link");
+    else
+        message("Install MoonX360 in Retro/pclink to use PC Link.");
+}
+
 static void launch_update(char operation)
 {
-    const char *source = operation == 'R' ? "game:/default-backup.xex" : "game:/default-test.xex";
-    if (!regular_file("game:/retro-update.xex") || !regular_file(source)) {
-        message("Upload the updater and test build to Retro's folder first.");
+    const char *source = operation == 'R' ? "game:/default-backup.xex" :
+                         operation == 'G' ? "game:/default-update.xex" : "game:/default-test.xex";
+    if (!regular_file("game:/retro-update.xex") || !regular_file(source) ||
+        (operation == 'G' && !regular_file("game:/retro-presence4-update.xex"))) {
+        message("The updater or selected build is missing from Retro's folder.");
         menu = MENU_UPDATES;
         return;
     }
@@ -1335,7 +1460,9 @@ static void pop_page(void)
 static void draw_track(void)
 {
     const void *pixels = ui_tape(now_playing, pages[depth - 1].selected, count,
-                                 music_seconds, music_levels, paused, clock_text);
+                                 music_seconds, music_levels, paused, clock_text,
+                                 update_checked &&
+                                 xbox360_update_newer(available_update.version, XBOX360_VERSION));
     if (!blit_present(&menu_blit, width, height, pixels))
         canceled = true;
 }
@@ -1833,8 +1960,15 @@ static void menu_input(uint32_t pressed)
             settings_scroll = 0;
             menu = MENU_SETTINGS;
         } else if (!server.token[0]) {
-            if (pressed & INPUT_GAMEPAD_A)
-                open_pairing();
+            if (pressed & INPUT_GAMEPAD_A) {
+                if (unpaired_selection && !(options.hidden & HIDE_PC_LINK))
+                    open_pc_link();
+                else
+                    open_pairing();
+            } else {
+                move_selection(pressed, &unpaired_selection,
+                               options.hidden & HIDE_PC_LINK ? 1 : 2, UI_ROWS);
+            }
         } else if (pressed & (INPUT_GAMEPAD_A | INPUT_GAMEPAD_X)) {
             int visible = home_count();
             if (pressed & INPUT_GAMEPAD_X) {
@@ -1852,7 +1986,7 @@ static void menu_input(uint32_t pressed)
                 break;
             const Row *row = &visible_home[home_selection];
             if (row->action == PC_LINK)
-                launch_app(pc_link, row->title);
+                open_pc_link();
             else if (row->action == TUBE)
                 menu = MENU_TUBE;
             else
@@ -1945,6 +2079,26 @@ static void menu_input(uint32_t pressed)
                 save_options();
                 update_ftp();
                 break;
+            case UPDATE_CHECK: {
+                if (update_check_running()) {
+                    message("Checking GitHub in the background. Try again shortly.");
+                    break;
+                }
+                (void)finish_update_check(SDL_GetTicks());
+                begin_work("Checking GitHub", "Looking for an Xbox 360 release.", true);
+                Xbox360Update candidate;
+                const char *error = xbox360_check_update(&candidate, update_progress);
+                if (!error)
+                    available_update = candidate;
+                if (!error)
+                    update_checked = true;
+                update_probe.next = SDL_GetTicks() +
+                    (error ? 15u * 60u * 1000u : 6u * 60u * 60u * 1000u);
+                message(error ? error :
+                        xbox360_update_newer(available_update.version, XBOX360_VERSION) ?
+                        "A new Xbox 360 build is available." : "Retro is up to date.");
+                break;
+            }
             case UPDATE_TEST:
                 if (!regular_file("game:/default-test.xex")) {
                     message("Upload default-test.xex to Retro's folder first.");
@@ -1960,7 +2114,33 @@ static void menu_input(uint32_t pressed)
                 option_selection = option_scroll = 0;
                 break;
             case UPDATE_INSTALL:
-                launch_update(pending_update);
+                if (update_check_running()) {
+                    message("Checking GitHub in the background. Try again shortly.");
+                    break;
+                }
+                if (menu == MENU_UPDATES) {
+                    pending_update = 'G';
+                    menu = MENU_UPDATE_CONFIRM;
+                    option_selection = option_scroll = 0;
+                } else if (pending_update == 'G') {
+                    if (!regular_file("game:/retro-update.xex")) {
+                        message("The updater is missing. Copy the Xbox 360 release into Retro's folder.");
+                        menu = MENU_UPDATES;
+                        break;
+                    }
+                    ftp_stop();
+                    begin_work("Downloading Xbox 360 update", available_update.version, true);
+                    const char *error = xbox360_download_update(&available_update, update_progress);
+                    if (error) {
+                        menu = MENU_UPDATES;
+                        message(error);
+                        update_ftp();
+                    } else {
+                        launch_update('G');
+                    }
+                } else {
+                    launch_update(pending_update);
+                }
                 break;
             case UNPAIR:
                 if (remove(SETTINGS_PATH) == 0) {
@@ -2064,7 +2244,7 @@ static void launch_guide_game(char *request)
         launch_app(path, title);
     } else if (kind == 'R') {
         if (strncmp(path, "--core=", 7) ||
-            !strstr(path, "|hdd:\\Apps\\Salvia\\roms\\")) {
+            !strstr(path, "|game:\\roms\\")) {
             message("Guide ROM request is invalid.");
             return;
         }
@@ -2072,7 +2252,12 @@ static void launch_guide_game(char *request)
         menu_sound_stop();
         begin_work("Starting emulator", title, false);
         close_display();
-        xsdk_launch("hdd:/Apps/Salvia/default.xex", path, strlen(path) + 1);
+        const char *executable = salvia_executable();
+        if (!executable) {
+            message("Install Salvia in Retro/salvia to play ROMs.");
+            return;
+        }
+        xsdk_launch(executable, path, strlen(path) + 1);
         if (open_display()) message("Salvia could not start this ROM.");
     } else if ((kind == 'G' || kind == 'A' || kind == 'I') &&
                strlen(path) < GOD_PACKAGE_PATH_SIZE &&
@@ -2092,6 +2277,7 @@ int main(void)
     ui_set_color(options.color);
     if (!open_display())
         return 1;
+    publish_guide_version();
     const void *startup_frame = ui_startup_logo(width, height);
     bool startup_logo = startup_frame && blit_present(&menu_blit, width, height, startup_frame);
     uint32_t startup_end = SDL_GetTicks() + 1850;
@@ -2130,10 +2316,18 @@ int main(void)
     guide_library_start();
     if (guide_game) launch_guide_game(launch_notice + sizeof("TT360:PLAY:") - 1);
     bool dirty = true;
+    update_probe.next = SDL_GetTicks() + 3000;
+    uint32_t update_probe_poll_at = update_probe.next;
     unsigned frame_failures = 0;
     while (display_ready) {
         if (finish_picks_visibility())
             dirty = true;
+        if (finish_update_check(SDL_GetTicks()))
+            dirty = true;
+        if (!startup_logo && (int32_t)(SDL_GetTicks() - update_probe_poll_at) >= 0) {
+            update_probe_poll_at = SDL_GetTicks() + 5000;
+            start_update_check(SDL_GetTicks());
+        }
         if (menu == MENU_HOME && !depth && server.token[0] &&
             SDL_GetTicks() - picks_checked_at >= 60000) {
             refresh_picks_visibility();

@@ -7,6 +7,8 @@
 
 static bool simulate_low_space;
 static bool internal_available = true;
+static bool reclaim_paused_fixture;
+static bool reclaim_arcade_fixture;
 
 static int fixture_statvfs(const char *path, struct statvfs *disk)
 {
@@ -23,6 +25,10 @@ static int fixture_statvfs(const char *path, struct statvfs *disk)
         return statvfs(path, disk);
     *disk = (struct statvfs){.f_frsize = 4096, .f_bavail = 4096};
     if (access("Content/0000000000000000/11223344/00007000/B1B2C3D4", F_OK))
+        disk->f_bavail += 300;
+    if (reclaim_paused_fixture && access("Tater360/11223344/F1B2C3D4/data/Data0000", F_OK))
+        disk->f_bavail += 300;
+    if (reclaim_arcade_fixture && access("Tater360/Arcade/584109D8/BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB/package.part", F_OK))
         disk->f_bavail += 300;
     return 0;
 }
@@ -166,9 +172,63 @@ int main(int argc, char **argv)
     assert(!strcmp(package, "./usb2" GOD_CONTENT "/11223344/00007000/E1B2C3D4"));
     assert(!rename("./usb2", "./detached-usb2"));
 
+    Key paused_key = {.title = "11223344", .package = "F1B2C3D4"};
+    Paths paused_paths;
+    make_paths(&paused_paths, god_drives, &paused_key);
+    strcpy(key.package, "B1B2C3D4");
+    make_paths(&paths, god_drives, &key);
+    assert(record_read(&paths, &key, &record));
+    record.game.key = paused_key;
+    record.phase = DOWNLOADING;
+    record.last_use = 1;
+    assert(mkdirs(paused_paths.staged_data) && record_write(&paused_paths, &record));
+    FILE *partial = fopen("." GOD_CACHE "/11223344/F1B2C3D4/data/Data0000", "wb");
+    assert(partial && !ftruncate(fileno(partial), CHUNK) && !fclose(partial));
+    reclaim_paused_fixture = true;
     simulate_low_space = true;
+    assert(god_install(&server, &response, ids[3], false, NULL, progress, NULL, package));
+    assert(file_bytes("." GOD_CACHE "/11223344/F1B2C3D4/data/Data0000") == CHUNK);
+    assert(file_bytes(newer) == 0xb000);
     assert(!god_install(&server, &response, ids[2], false, NULL, progress, NULL, package));
     assert(!strcmp(package, current));
+    assert(absent(paused_paths.cache) && file_bytes(newer) == 0xb000);
+    reclaim_paused_fixture = false;
+    char arcade_path[PATH_BYTES];
+    char unknown_marker[PATH_BYTES];
+    Key unknown_key = {.title = "11223344", .package = "1234ABCD"};
+    Paths unknown_paths;
+    make_paths(&unknown_paths, god_drives, &unknown_key);
+    record.game.key = unknown_key;
+    assert(mkdirs(unknown_paths.staged_data) && record_write(&unknown_paths, &record));
+    snprintf(arcade_path, sizeof(arcade_path), "%.160s/Data0000", unknown_paths.staged_data);
+    FILE *unknown_file = fopen(arcade_path, "wb");
+    assert(unknown_file && !ftruncate(fileno(unknown_file), CHUNK) && !fclose(unknown_file));
+    snprintf(unknown_marker, sizeof(unknown_marker), "%.160s/keep.txt", unknown_paths.cache);
+    write_fixture(unknown_marker);
+    struct {
+        char magic[8];
+        struct { char title[9], name[43], version[65]; uint32_t size; } game;
+    } arcade_record = {0};
+    memcpy(arcade_record.magic, "TTARC1", 6);
+    strcpy(arcade_record.game.title, "584109D8");
+    memset(arcade_record.game.name, 'B', 42);
+    memset(arcade_record.game.version, '8', 64);
+    arcade_record.game.size = CHUNK + 123;
+    const char *arcade_cache = "." GOD_CACHE "/Arcade/584109D8/BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+    assert(mkdirs(arcade_cache));
+    snprintf(arcade_path, sizeof(arcade_path), "%s/install.bin", arcade_cache);
+    FILE *arcade_file = fopen(arcade_path, "wb");
+    assert(arcade_file && fwrite(&arcade_record, sizeof(arcade_record), 1, arcade_file) == 1 &&
+           !fclose(arcade_file));
+    snprintf(arcade_path, sizeof(arcade_path), "%s/package.part", arcade_cache);
+    arcade_file = fopen(arcade_path, "wb");
+    assert(arcade_file && !ftruncate(fileno(arcade_file), CHUNK) && !fclose(arcade_file));
+    reclaim_arcade_fixture = true;
+    assert(!god_install(&server, &response, ids[5], false, NULL, progress, NULL, package));
+    assert(absent(arcade_cache) && file_bytes(newer) == 0xb000);
+    assert(file_bytes(unknown_marker) > 0);
+    reclaim_arcade_fixture = false;
+    assert(!god_install(&server, &response, ids[4], false, NULL, progress, NULL, package));
     assert(absent(newer) && absent("." GOD_CONTENT "/11223344/00007000/B1B2C3D4.data"));
     strcpy(install->header, "B1B2C3D4");
     assert(!god_package_installed(install, god_mounted_drives()));

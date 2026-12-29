@@ -42,6 +42,8 @@ Retro 2.0 uses that server for these libraries. PC Link and Over The Air
 still work independently.
 
 In Tater Tube, choose **Settings → System → Check For Updates → Install Update**.
+Retro also checks in the background and shows **UPDATE** beside the clock
+when a newer build is ready.
 If the old app cannot find 2.0, close it and run the Retro installer above
 using the same Linux account. You can keep your existing Steam shortcut.
 

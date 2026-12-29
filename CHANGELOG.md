@@ -1,5 +1,23 @@
 # Changes
 
+## 2.1.1 — December 29, 2026
+
+- **Every device:** Retro checks for updates in the background and shows an
+  **UPDATE** badge beside the clock when a newer build is ready. The menus
+  remain usable while the check runs.
+- **Original Xbox and Xbox 360:** Video now uses the Xvid playback path for
+  movies, shows and over-the-air TV. On the original Xbox, Tape Deck playback
+  remains smooth while its cassette and visualizer animate. App audio is
+  louder, and the GitHub updater has more reliable transfer handling.
+- **Xbox 360:** Software Update can download and verify a new Retro app and
+  Guide plugin from GitHub, save the previous build, and restart. The Guide
+  version label follows the installed app version. The release ZIP bundles
+  Salvia for ROMs and MoonX360 for PC Link. Existing companion folders can be
+  refreshed from the ZIP; in-app updates cover Retro and the Guide plugin.
+- **Game installs:** On both Xbox consoles, Retro can clear older paused game
+  downloads when space is needed. Xbox 360 GoD installs can then reclaim
+  older Retro-installed games; Arcade downloads leave completed games in place.
+
 ## 2.1.0 — December 28, 2026
 
 - **Original Xbox and Xbox 360:** Retro now has dedicated dashboards with

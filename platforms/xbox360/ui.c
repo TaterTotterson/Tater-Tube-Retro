@@ -373,7 +373,7 @@ static int hint(int x, const char *button, const char *text, bool primary, bool 
     return x + width + 22;
 }
 
-static void header(const char *heading, const char *clock)
+static void header(const char *heading, const char *clock, bool update_available)
 {
     if (!heading) {
         icon(icon_tape, LEFT, 17, 62, ACCENT);
@@ -387,11 +387,17 @@ static void header(const char *heading, const char *clock)
         label(&font_24, 365, 31, 84, BG, "Retro", true, true);
     } else {
         icon(icon_back, LEFT, 21, 52, ACCENT);
-        label(&font_38, 96, 23, 945, INK, heading, true, false);
+        label(&font_38, 96, 23, update_available ? 805 : 945, INK, heading, true, false);
     }
     if (clock && *clock) {
         int width = (int)strlen(clock) * font_24.step;
         label(&font_24, RIGHT - width, 30, width + 3, INK, clock, true, false);
+        if (update_available) {
+            int badge_width = 112;
+            int badge_x = RIGHT - width - badge_width - 20;
+            fill(badge_x, 28, badge_width, 30, ACCENT);
+            label(&font_24, badge_x + 7, 31, badge_width - 14, BG, "UPDATE", true, false);
+        }
     }
     fill(LEFT, 86, RIGHT - LEFT, 2, RULE);
     fill(LEFT, 638, RIGHT - LEFT, 2, RULE);
@@ -581,7 +587,7 @@ static void busy(const UiProgress *work)
 const void *ui_draw(const UiView *view, const UiProgress *work, const char *clock)
 {
     fill(0, 0, UI_WIDTH, UI_HEIGHT, BG);
-    header(view->heading, clock);
+    header(view->heading, clock, view->update_available);
     if (work) {
         busy(work);
         return canvas;
@@ -684,10 +690,11 @@ static void tape_control(int x, int y, int width, const char *key, const char *c
 }
 
 const void *ui_tape(const Row *track, int index, int track_count, unsigned seconds,
-                    const unsigned levels[TAPE_BANDS], bool paused, const char *clock)
+                    const unsigned levels[TAPE_BANDS], bool paused, const char *clock,
+                    bool update_available)
 {
     fill(0, 0, UI_WIDTH, UI_HEIGHT, BG);
-    header("Tape Deck", clock);
+    header("Tape Deck", clock, update_available);
     const int cover_x = 68, cover_y = 130, cover_size = 294;
     fill(cover_x - 4, cover_y - 4, cover_size + 8, cover_size + 8, RULE);
     fill(cover_x, cover_y, cover_size, cover_size, PANEL);

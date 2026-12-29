@@ -1,5 +1,6 @@
 #include "arcade_install.h"
 #include "god_storage.h"
+#include "paused_cache.h"
 
 #include <bearssl_hash.h>
 #include <dirent.h>
@@ -323,6 +324,194 @@ static bool write_record(const ArcadeTarget *target, const ArcadeManifest *game)
     return false;
 }
 
+typedef struct {
+    ArcadeTarget target;
+    ArcadeManifest game;
+    uint64_t age, bytes;
+} PausedArcade;
+
+static bool paused_arcade(const ArcadeTarget *target, ArcadeManifest *game, uint64_t *age,
+                          uint64_t *bytes, uint64_t block)
+{
+    struct stat info;
+    if (stat(target->record, &info) || !S_ISREG(info.st_mode) || !absent(target->final))
+        return false;
+    ArcadeRecord record;
+    FILE *file = fopen(target->record, "rb");
+    if (!file)
+        return false;
+    bool valid = fread(&record, sizeof(record), 1, file) == 1 && fgetc(file) == EOF && !ferror(file);
+    fclose(file);
+    if (!valid || memcmp(record.magic, record_magic, sizeof(record.magic)) ||
+        record.game.title[8] || record.game.name[42] || record.game.version[64] ||
+        !manifest_valid(&record.game))
+        return false;
+    ArcadeTarget expected;
+    paths(&expected, target->drive, &record.game);
+    if (strcasecmp(expected.cache, target->cache))
+        return false;
+    DIR *dir = opendir(target->cache);
+    if (!dir)
+        return false;
+    struct dirent *entry;
+    while ((entry = readdir(dir))) {
+        const char *name = entry->d_name;
+        if (strcmp(name, ".") && strcmp(name, "..") && strcmp(name, "install.bin") &&
+            strcmp(name, "install.tmp") && strcmp(name, "package.part")) {
+            valid = false;
+            break;
+        }
+    }
+    closedir(dir);
+    int64_t size = file_bytes(target->drive, target->stage);
+    if (!valid || size <= 0 || size > record.game.size)
+        return false;
+    *game = record.game;
+    *age = info.st_mtime > 0 ? (uint64_t)info.st_mtime : 0;
+    *bytes = ((uint64_t)size + block - 1) / block * block;
+    return true;
+}
+
+static bool collect_paused_arcade(const GodDrive *drive, const char *exclude, uint64_t block,
+                                  PausedArcade **found, size_t *count)
+{
+    *found = NULL;
+    *count = 0;
+    char root[GOD_PACKAGE_PATH_SIZE];
+    snprintf(root, sizeof(root), "%s" GOD_CACHE "/Arcade", drive->root);
+    DIR *titles = opendir(root);
+    if (!titles)
+        return errno == ENOENT;
+    size_t capacity = 0;
+    struct dirent *title;
+    while ((title = readdir(titles))) {
+        if (strlen(title->d_name) != 8 || strspn(title->d_name, "0123456789abcdefABCDEF") != 8)
+            continue;
+        char folder[GOD_PACKAGE_PATH_SIZE];
+        snprintf(folder, sizeof(folder), "%.160s/%.8s", root, title->d_name);
+        DIR *games = opendir(folder);
+        if (!games)
+            continue;
+        struct dirent *entry;
+        while ((entry = readdir(games))) {
+            if (strlen(entry->d_name) != 42 || strspn(entry->d_name, "0123456789abcdefABCDEF") != 42)
+                continue;
+            ArcadeManifest game = {0};
+            snprintf(game.title, sizeof(game.title), "%s", title->d_name);
+            snprintf(game.name, sizeof(game.name), "%s", entry->d_name);
+            ArcadeTarget target;
+            paths(&target, drive, &game);
+            if (!strcmp(target.cache, exclude))
+                continue;
+            PausedArcade candidate = {.target = target};
+            if (!paused_arcade(&target, &candidate.game, &candidate.age, &candidate.bytes, block))
+                continue;
+            if (*count == capacity) {
+                size_t next = capacity ? capacity * 2 : 16;
+                PausedArcade *grown = realloc(*found, next * sizeof(*grown));
+                if (!grown) {
+                    closedir(games);
+                    closedir(titles);
+                    free(*found);
+                    *found = NULL;
+                    *count = 0;
+                    return false;
+                }
+                *found = grown;
+                capacity = next;
+            }
+            (*found)[(*count)++] = candidate;
+        }
+        closedir(games);
+    }
+    closedir(titles);
+    return true;
+}
+
+static bool discard_paused_arcade(const PausedArcade *candidate, uint64_t block)
+{
+    ArcadeManifest game;
+    uint64_t age, bytes;
+    const ArcadeTarget *target = &candidate->target;
+    if (!paused_arcade(target, &game, &age, &bytes, block) ||
+        strcmp(game.title, candidate->game.title) || strcmp(game.name, candidate->game.name) ||
+        strcmp(game.version, candidate->game.version) || game.size != candidate->game.size ||
+        bytes != candidate->bytes || unlink(target->stage))
+        return false;
+    char temporary[GOD_PACKAGE_PATH_SIZE];
+    snprintf(temporary, sizeof(temporary), "%s/install.tmp", target->cache);
+    if (unlink(temporary) && errno != ENOENT)
+        return false;
+    return !unlink(target->record) && !rmdir(target->cache);
+}
+
+bool arcade_paused_collect(const GodDrive *drive, const char *exclude, uint64_t block,
+                           PausedInstall **list, size_t *count)
+{
+    PausedArcade *found;
+    size_t total;
+    if (!collect_paused_arcade(drive, exclude, block, &found, &total))
+        return false;
+    for (size_t i = 0; i < total; ++i) {
+        const PausedArcade *paused = &found[i];
+        PausedInstall entry = {.kind = PAUSED_ARCADE, .size = paused->game.size,
+                               .age = paused->age * 1000, .bytes = paused->bytes};
+        strcpy(entry.title, paused->game.title);
+        strcpy(entry.name, paused->game.name);
+        strcpy(entry.version, paused->game.version);
+        if (!paused_cache_add(list, count, &entry)) {
+            free(found);
+            return false;
+        }
+    }
+    free(found);
+    return true;
+}
+
+bool arcade_paused_remove(const GodDrive *drive, const PausedInstall *entry, uint64_t block)
+{
+    if (entry->kind != PAUSED_ARCADE)
+        return false;
+    ArcadeManifest game = {0};
+    snprintf(game.title, sizeof(game.title), "%s", entry->title);
+    snprintf(game.name, sizeof(game.name), "%s", entry->name);
+    snprintf(game.version, sizeof(game.version), "%s", entry->version);
+    game.size = entry->size;
+    if (!manifest_valid(&game))
+        return false;
+    PausedArcade paused = {.game = game, .bytes = entry->bytes};
+    paths(&paused.target, drive, &game);
+    return discard_paused_arcade(&paused, block);
+}
+
+static bool reclaim_paused_arcade(const ArcadeTarget *target)
+{
+    struct statvfs disk;
+    if (statvfs(target->drive->root, &disk) || !disk.f_frsize)
+        return false;
+    uint64_t available = (uint64_t)disk.f_bavail * disk.f_frsize;
+    if (available >= target->need)
+        return true;
+    PausedInstall *candidates;
+    size_t count;
+    if (!paused_cache_list(target->drive, target->cache, disk.f_frsize, &candidates, &count))
+        return false;
+    uint64_t potential = available;
+    for (size_t i = 0; i < count && potential < target->need; ++i)
+        potential += candidates[i].bytes;
+    bool enough = potential >= target->need;
+    for (size_t i = 0; enough && i < count && available < target->need; ++i) {
+        if (!paused_cache_remove(target->drive, &candidates[i], disk.f_frsize) ||
+            statvfs(target->drive->root, &disk)) {
+            enough = false;
+            break;
+        }
+        available = (uint64_t)disk.f_bavail * disk.f_frsize;
+    }
+    free(candidates);
+    return enough && available >= target->need;
+}
+
 static bool verify_block(Response *response, size_t size)
 {
     static const char digits[] = "0123456789abcdef";
@@ -450,6 +639,14 @@ const char *arcade_install(const Server *server, Response *response, const char 
         if (!chosen || (candidate->resume && !chosen->resume) ||
             (candidate->resume == chosen->resume && candidate->drive == god_drives))
             chosen = candidate;
+    }
+    if (!chosen) {
+        for (unsigned i = 0; i < count; ++i) {
+            if (reclaim_paused_arcade(&targets[i])) {
+                chosen = &targets[i];
+                break;
+            }
+        }
     }
     if (!chosen)
         return "There is not enough space for this Arcade game on HDD or USB.";

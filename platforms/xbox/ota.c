@@ -110,6 +110,22 @@ bool xbox_update_manifest(const char *json, size_t length, XboxUpdate *update)
 static Response transfer;
 static char problem[112];
 
+static void update_checkpoint(const char *stage)
+{
+#ifndef HOST
+    FILE *log = fopen(APP_FILE("retro-update-trace.log"), "ab");
+    if (log) {
+        fprintf(log, "%u %s status=%d received=%llu total=%llu error=%s\n",
+                (unsigned)SDL_GetTicks(), stage, transfer.status,
+                (unsigned long long)transfer.received, (unsigned long long)transfer.total,
+                transfer.error);
+        fclose(log);
+    }
+#else
+    (void)stage;
+#endif
+}
+
 static const char *finish_update(const char *fallback)
 {
     disconnect(&transfer);
@@ -197,6 +213,8 @@ const char *xbox_install_update(const XboxUpdate *update, Progress progress)
     (void)progress;
     return "Installing updates requires the Xbox.";
 #else
+    remove(APP_FILE("retro-update-trace.log"));
+    update_checkpoint("begin");
     if (!xbox_update_newer(update->version, XBOX_APP_VERSION))
         return "No newer Xbox update is available.";
     char path[380];
@@ -204,35 +222,51 @@ const char *xbox_install_update(const XboxUpdate *update, Progress progress)
     const char *error = prepare_update_launch(&launch, path, sizeof(path), false);
     if (error)
         return error;
+    update_checkpoint("launch-prepared");
     memcpy(launch.digest, update->digest, sizeof(launch.digest));
 
+    update_checkpoint("ftp-stopping");
     ftp_stop();
+    update_checkpoint("ftp-stopped");
     const char *pending = APP_FILE(XBOX_UPDATE_PENDING);
     FILE *file = fopen(pending, "wb");
     if (!file)
         return "Could not write the update. Install Retro on a writable Xbox drive.";
+    update_checkpoint("staged-file-open");
     char asset[192];
     snprintf(asset, sizeof(asset), RELEASE_PATH "/download/v%s/Tater-Tube-Retro-v%s-xbox.xbe",
              update->version, update->version);
+    update_checkpoint("github-request");
     bool ok = github_request(&transfer, asset, progress) && !transfer.html &&
               (!transfer.known || transfer.total == update->bytes);
+    update_checkpoint(ok ? "github-headers-ok" : "github-headers-failed");
     static unsigned char buffer[32768];
     unsigned written = 0;
+    unsigned next_checkpoint = 512 * 1024;
     while (ok) {
         int bytes = receive(&transfer, buffer, sizeof(buffer));
         if (!bytes)
             break;
         ok = bytes > 0 && (unsigned)bytes <= update->bytes - written &&
              fwrite(buffer, 1, bytes, file) == (size_t)bytes;
-        if (ok)
+        if (ok) {
             written += (unsigned)bytes;
+            if (written >= next_checkpoint) {
+                update_checkpoint("downloading");
+                next_checkpoint += 512 * 1024;
+            }
+        }
     }
+    update_checkpoint("download-loop-ended");
     if (fclose(file) || !ok || written != update->bytes ||
         !xbox_update_payload(pending, update->bytes, update->digest)) {
+        update_checkpoint("verification-failed");
         remove(pending);
         return finish_update("The Xbox update could not be downloaded or verified.");
     }
+    update_checkpoint("verified");
     disconnect(&transfer);
+    update_checkpoint("launching-helper");
     return launch_update(path, &launch);
 #endif
 }

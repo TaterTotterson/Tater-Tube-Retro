@@ -101,8 +101,49 @@ static const char game_recent_path[] =
     "\\Device\\Harddisk0\\Partition1\\Apps\\Tater-Tube-Retro-Xbox360\\guide-recent.bin";
 static const char game_apps_path[] =
     "\\Device\\Harddisk0\\Partition1\\Apps\\Tater-Tube-Retro-Xbox360\\guide-apps.bin";
+static const char installed_version_path[] =
+    "\\Device\\Harddisk0\\Partition1\\Apps\\Tater-Tube-Retro-Xbox360\\retro-version.txt";
 
 static bool good(int32_t status) { return status >= 0; }
+
+static bool read_installed_version(char version[24])
+{
+    unsigned length = 0;
+    while (installed_version_path[length]) ++length;
+    const ANSI_STRING name = {(uint16_t)length, (uint16_t)(length + 1), installed_version_path};
+    const OBJECT_ATTRIBUTES attributes = {0, &name, 0};
+    IO_STATUS_BLOCK io = {0};
+    HANDLE file = 0;
+    NTSTATUS status = NtCreateFile(&file, GENERIC_READ | SYNCHRONIZE,
+                                   &attributes, &io, 0, FILE_ATTRIBUTE_NORMAL,
+                                   FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN,
+                                   FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    if (!good(status)) return false;
+    char record[32] = {0};
+    status = NtReadFile(file, 0, 0, 0, &io, record, sizeof(record), 0);
+    (void)NtClose(file);
+    unsigned bytes = (unsigned)io.information;
+    static const char prefix[] = "TTRV1 ";
+    if (!good(status) || bytes < sizeof(prefix) + 5 || bytes >= sizeof(record) ||
+        record[bytes - 1] != '\n') return false;
+    for (unsigned i = 0; i < sizeof(prefix) - 1; ++i)
+        if (record[i] != prefix[i]) return false;
+    unsigned dots = 0, digits = 0, used = 0;
+    for (unsigned i = sizeof(prefix) - 1; i + 1 < bytes; ++i) {
+        char c = record[i];
+        if (c >= '0' && c <= '9') {
+            if (++digits > 6) return false;
+        } else if (c == '.' && digits && dots < 2) {
+            ++dots;
+            digits = 0;
+        } else return false;
+        if (used + 1 >= 24) return false;
+        version[used++] = c;
+    }
+    if (dots != 2 || !digits) return false;
+    version[used] = 0;
+    return true;
+}
 
 static void *xam_export(HANDLE xam, uint32_t ordinal)
 {
@@ -197,6 +238,18 @@ static bool set_string(XuiObject object, const char16_t *name, const char16_t *t
     bool ok = good(xui.value_string(value, text)) && set_property(object, name, value);
     xui.value_free(value);
     return ok;
+}
+
+static void refresh_version_label(void)
+{
+    if (!footer[4]) return;
+    char installed[24];
+    const char *version = read_installed_version(installed) ? installed : TATER_RETRO_VERSION;
+    char label[80];
+    char16_t wide[80];
+    if (!ascii_format(label, sizeof(label), "Tater Tube Retro %s", version)) return;
+    u16_from_ascii(wide, 80, label);
+    (void)set_string(footer[4], u"Text", wide);
 }
 
 static bool copy_property(XuiObject from, XuiObject to, const char16_t *name)
@@ -1045,16 +1098,13 @@ static void insert_home_tab(XuiObject tab, XuiObject tray)
         (void)set_number(footer[i], u"TextColor", 0xff586066u);
         (void)set_number(footer[i], u"TextStyle", 0x110u); // left aligned within each column
     }
-    char version[80];
-    char16_t version_label[80];
-    (void)ascii_format(version, sizeof(version), "Tater Tube Retro %s", TATER_RETRO_VERSION);
-    u16_from_ascii(version_label, 80, version);
-    footer[4] = make_text(tab, home, 182, u"txtTaterVersion", version_label);
+    footer[4] = make_text(tab, home, 182, u"txtTaterVersion", u"");
     if (footer[4]) {
         (void)set_number(footer[4], u"Height", float_bits_from_integer(16));
         (void)set_number(footer[4], u"PointSize", 0x41200000u); // 10 pt
         (void)set_number(footer[4], u"TextStyle", 1040u); // centered
     }
+    refresh_version_label();
     refresh_temperature_labels();
     for (unsigned i = 0; i < BROWSER_ROWS; ++i) {
         browser_rows[i] = make_button(tab, home, top + step * i, browser_ids[i], u" ");
@@ -1348,6 +1398,8 @@ static int32_t on_message(void *self, uint32_t *message)
             return 0;
         }
     }
+    if (data && message[1] == XM_NOTIFY && data[0] == XN_FOCUS_IN)
+        refresh_version_label();
     int32_t result = ((XuiMessage)(uintptr_t)HUD_ON_MESSAGE)(self, message);
     XuiObject host = *(XuiObject *)((uint8_t *)self + 4);
     if (host) log_guide_tabs(host);

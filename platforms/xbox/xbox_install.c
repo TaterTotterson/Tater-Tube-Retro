@@ -8,6 +8,8 @@
 static int last_played_first(const void *a, const void *b)
 {
     const XboxInstallCandidate *left = a, *right = b;
+    if (left->paused != right->paused)
+        return left->paused ? -1 : 1;
     if (left->last_played != right->last_played)
         return left->last_played < right->last_played ? -1 : 1;
     return (left->index > right->index) - (left->index < right->index);
@@ -29,7 +31,7 @@ char xbox_install_drive(const uint64_t available[3], const uint64_t required[3],
     if (!count)
         return 0;
 
-    // Use the drive that can fit the game with the oldest set of installs.
+    // Reclaim older paused downloads before completed installs on one drive.
     // Freeing space on any other drive cannot help this install.
     qsort(candidates, count, sizeof(*candidates), last_played_first);
     for (unsigned i = 0; i < count; ++i) {
@@ -103,6 +105,7 @@ typedef struct {
 typedef struct {
     InstallRecord record;
     char drive;
+    uint64_t created;
 } CachedInstall;
 
 static void install_directory(char out[64], char drive, const char *id)
@@ -213,7 +216,9 @@ static bool list_cache(CachedInstall **entries, unsigned *count)
                 *entries = grown;
                 capacity = next;
             }
-            (*entries)[(*count)++] = (CachedInstall){record, drive};
+            uint64_t created = ((uint64_t)found.ftCreationTime.dwHighDateTime << 32) |
+                               found.ftCreationTime.dwLowDateTime;
+            (*entries)[(*count)++] = (CachedInstall){record, drive, created};
         } while (FindNextFileA(search, &found));
         FindClose(search);
     }
@@ -384,12 +389,40 @@ static bool remove_tree(char path[256])
     return RemoveDirectoryA(path);
 }
 
+static bool cache_layout_safe(const char *folder)
+{
+    char pattern[80];
+    snprintf(pattern, sizeof(pattern), "%s\\*", folder);
+    WIN32_FIND_DATAA found;
+    HANDLE search = FindFirstFileA(pattern, &found);
+    if (search == INVALID_HANDLE_VALUE)
+        return false;
+    bool safe = true;
+    do {
+        const char *name = found.cFileName;
+        if (!strcmp(name, ".") || !strcmp(name, ".."))
+            continue;
+        if (!SDL_strcasecmp(name, "game")) {
+            safe = (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        } else if (!SDL_strcasecmp(name, "install.dat") || !SDL_strcasecmp(name, "install.bak") ||
+                   !SDL_strcasecmp(name, "install.tmp")) {
+            safe = (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+        } else {
+            safe = false;
+        }
+    } while (safe && FindNextFileA(search, &found));
+    FindClose(search);
+    return safe;
+}
+
 static bool evict(const CachedInstall *install)
 {
     char folder[64], path[256];
     install_directory(folder, install->drive, install->record.game.id);
     InstallRecord record;
-    if (!read_record(folder, &record) || strcmp(record.game.id, install->record.game.id))
+    if (!read_record(folder, &record) || !cache_layout_safe(folder) ||
+        strcmp(record.game.id, install->record.game.id) ||
+        record.ready != install->record.ready)
         return false;
     snprintf(path, sizeof(path), "%s\\game", folder);
     if (!remove_tree(path))
@@ -463,6 +496,8 @@ static uint64_t reclaimable_install(const CachedInstall *entry, uint64_t cluster
 {
     char folder[64], path[256];
     install_directory(folder, entry->drive, entry->record.game.id);
+    if (!cache_layout_safe(folder))
+        return 0;
     snprintf(path, sizeof(path), "%s\\game", folder);
     uint64_t bytes = 0;
     return measure_tree(path, cluster, &bytes) ? bytes : 0;
@@ -760,11 +795,11 @@ static const char *find_install_drive(const XboxGame *game, const Manifest *mani
                     available[disk] += reclaimable_install(item, cluster[disk]);
                 continue;
             }
-            if (!item->record.ready)
-                continue;
             uint64_t bytes = reclaimable_install(item, cluster[disk]);
             if (bytes)
-                candidates[eligible++] = (XboxInstallCandidate){item->drive, bytes, item->record.last_played, i};
+                candidates[eligible++] = (XboxInstallCandidate){item->drive, bytes,
+                    item->record.ready ? item->record.last_played : item->created, i,
+                    !item->record.ready};
         }
         *drive = xbox_install_drive(available, required, candidates, eligible, &through);
     }

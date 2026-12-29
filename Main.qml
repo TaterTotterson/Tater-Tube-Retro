@@ -426,6 +426,7 @@ Window {
     // engine invalidates the root context itself.
     readonly property var hints: inputManager ? inputManager.hints : ({})
     readonly property string appVersion: appCore ? appCore.appVersion : ""
+    readonly property bool appUpdateAvailable: appCore ? appCore.updateAvailable : false
     property bool volumeOverlayVisible: false
     readonly property bool deviceVolumeVisible: handheldUi && deviceMeter.visible
 

@@ -51,6 +51,26 @@ if text.count(original) != 1:
     raise SystemExit("Pinned nxdk-audio PCM volume setting changed")
 source.write_text(text.replace(original, full_level))
 PYTHON
+# nxdk-audio adds 6 dB attenuation to both the master and channel gains.
+# Retro has one stereo output voice, so remove both floors for unity gain.
+python3 - "$stage/nxaudio/audio_voice.c" <<'PYTHON'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1])
+original = (
+    "// Add a 6 dB floor preserving headroom in the mixbin accumulator when many voices sum together.\n"
+    "    const float total_db = attenuation_db + 6.0f;"
+)
+full_level = (
+    "// Retro uses one stereo PCM voice, so no mixbin headroom is needed.\n"
+    "    const float total_db = attenuation_db;"
+)
+text = source.read_text()
+if text.count(original) != 1:
+    raise SystemExit("Pinned nxdk-audio voice attenuation setting changed")
+source.write_text(text.replace(original, full_level))
+PYTHON
 
 xvid_archive=.cache/xbox/xvidcore-1.3.7.tar.gz
 xvid_sha=abbdcbd39555691dd1c9b4d08f0a031376a3b211652c0d8b3b8aa9be1303ce2d

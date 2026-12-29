@@ -6,6 +6,7 @@ output=${XBOX360_OUTPUT_DIR:-"$root/out/xbox360"}
 xsdk_revision=a41a12abf808c9463dc3c0e4a8bed9bb264f4c73
 stb_revision=21866938dc8288aec83f31bb02e655a0d3847cd7
 bearssl_revision=7bea48e5e850ab4cafbe68d3765cdaba13a86d6f
+xvid_sha=abbdcbd39555691dd1c9b4d08f0a031376a3b211652c0d8b3b8aa9be1303ce2d
 builder=tater-tube-xbox360-builder:trixie
 cache=tater-tube-xbox360-${xsdk_revision:0:8}
 guide_compositor_default=1
@@ -22,7 +23,9 @@ docker run --rm -i \
     --mount "type=bind,source=$root,target=/source,readonly" \
     --mount "type=bind,source=$output,target=/output" \
     -e XSDK_REVISION="$xsdk_revision" -e STB_REVISION="$stb_revision" -e BEARSSL_REVISION="$bearssl_revision" \
+    -e XVID_SHA="$xvid_sha" \
     -e XBOX360_MOONX360="${XBOX360_MOONX360:-0}" \
+    -e XBOX360_SALVIA="${XBOX360_SALVIA:-0}" \
     -e XBOX360_DISABLE_APP_PRESENCE="${XBOX360_DISABLE_APP_PRESENCE:-0}" \
     -e XBOX360_TRACE_TITLE_DISPLAY="${XBOX360_TRACE_TITLE_DISPLAY:-0}" \
     -e XBOX360_GUIDE_480P_TEST="${XBOX360_GUIDE_480P_TEST:-0}" \
@@ -127,10 +130,25 @@ if [[ $(git -C bearssl rev-parse HEAD 2>/dev/null || true) != "$BEARSSL_REVISION
     git -C bearssl checkout -q --detach FETCH_HEAD
 fi
 
+make -C bearssl -j"$jobs" build/brssl
+mkdir -p app
+bearssl/build/brssl ta /etc/ssl/certs/ca-certificates.crt > app/https_anchors.h
+grep -Eq 'define TAs_NUM +[1-9]' app/https_anchors.h
+
+xvid_archive=xvidcore-1.3.7.tar.gz
+if [[ ! -s $xvid_archive ]] || [[ $(sha256sum "$xvid_archive" | cut -d' ' -f1) != "$XVID_SHA" ]]; then
+    curl -fsSL --retry 3 https://downloads.xvid.com/downloads/xvidcore-1.3.7.tar.gz -o "$xvid_archive.part"
+    [[ $(sha256sum "$xvid_archive.part" | cut -d' ' -f1) == "$XVID_SHA" ]]
+    mv "$xvid_archive.part" "$xvid_archive"
+fi
+if [[ ! -f xvidcore/build/generic/sources.inc ]]; then
+    tar -xzf "$xvid_archive"
+fi
+
 cmake -S /source/platforms/xbox360 -B app -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE=/xbox360/xsdk/cmake/xsdk.cmake -DXSDK_TOOLCHAIN=/xbox360/toolchain \
     -DXSDK_GLSLANG="$(command -v glslangValidator)" -DSTB_INCLUDE_DIR="/xbox360/stb-$STB_REVISION" \
-    -DBEARSSL_ROOT=/xbox360/bearssl -DUI_PYTHON=/usr/bin/python3 \
+    -DBEARSSL_ROOT=/xbox360/bearssl -DXVID_ROOT=/xbox360/xvidcore -DUI_PYTHON=/usr/bin/python3 \
     -DXBOX360_DISABLE_APP_PRESENCE="$XBOX360_DISABLE_APP_PRESENCE" \
     -DXBOX360_TRACE_TITLE_DISPLAY="$XBOX360_TRACE_TITLE_DISPLAY" \
     -DXBOX360_XSDK_GUIDE_COMPOSITOR="$XBOX360_XSDK_GUIDE_COMPOSITOR" \
@@ -154,10 +172,14 @@ install -Dm644 xsdk/LICENSE /output/Tater-Tube-Retro-Xbox360/licenses/xsdk.txt
 install -Dm644 xsdk/THIRD_PARTY_NOTICES.md /output/Tater-Tube-Retro-Xbox360/licenses/xsdk-third-party.md
 install -Dm644 "stb-$STB_REVISION/LICENSE" /output/Tater-Tube-Retro-Xbox360/licenses/stb.txt
 install -Dm644 bearssl/LICENSE.txt /output/Tater-Tube-Retro-Xbox360/licenses/BearSSL.txt
+install -Dm644 xvidcore/LICENSE /output/Tater-Tube-Retro-Xbox360/licenses/Xvid.txt
 install -Dm644 /source/platforms/xbox360/third_party/XSharper-MIT.txt /output/Tater-Tube-Retro-Xbox360/licenses/XSharper-MIT.txt
 package_args=()
 if [[ $XBOX360_MOONX360 == 1 ]]; then
     package_args+=(--moonx360)
+fi
+if [[ $XBOX360_SALVIA == 1 ]]; then
+    package_args+=(--salvia)
 fi
 python3 /source/scripts/package-xbox360.py /output "${package_args[@]}"
 BUILD

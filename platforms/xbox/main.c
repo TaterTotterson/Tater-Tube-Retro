@@ -65,6 +65,10 @@ static uint32_t ftp_netmask;
 static const char *ftp_status = "Waiting for network";
 static XboxUpdate available_update;
 static bool checked_update;
+static SDL_atomic_t update_probe_state;
+static XboxUpdate update_probe_result;
+static bool update_probe_ok;
+static Uint32 update_probe_deadline, update_probe_next;
 char file_clipboard[FTP_PATH_SIZE];
 static unsigned file_roots;
 
@@ -304,6 +308,53 @@ static void finish_picks_check(void)
     write_app_checkpoint("picks-main.log", "Result applied");
     if (changed && page->action == HOME)
         load_page();
+}
+
+static bool update_probe_progress(size_t received, size_t total)
+{
+    (void)received;
+    (void)total;
+    return !SDL_TICKS_PASSED(SDL_GetTicks(), update_probe_deadline);
+}
+
+static int SDLCALL check_update_worker(void *unused)
+{
+    (void)unused;
+    update_probe_ok = !xbox_check_update(&update_probe_result, update_probe_progress);
+    SDL_AtomicSet(&update_probe_state, 2);
+    return 0;
+}
+
+static void finish_update_check(Uint32 now)
+{
+    if (SDL_AtomicGet(&update_probe_state) != 2)
+        return;
+    if (update_probe_ok) {
+        available_update = update_probe_result;
+        checked_update = true;
+        ui_set_update_available(xbox_update_newer(available_update.version, XBOX_APP_VERSION));
+        dirty = true;
+    }
+    write_app_checkpoint("update-probe.log", update_probe_ok ?
+                         (xbox_update_newer(available_update.version, XBOX_APP_VERSION) ?
+                          "New release available" : "Up to date") : "Check unavailable");
+    update_probe_next = now + (update_probe_ok ? 6u * 60u * 60u * 1000u : 15u * 60u * 1000u);
+    SDL_AtomicSet(&update_probe_state, 0);
+}
+
+static void start_update_check(Uint32 now)
+{
+    if (SDL_AtomicGet(&update_probe_state) || !SDL_TICKS_PASSED(now, update_probe_next))
+        return;
+    update_probe_deadline = now + 15000;
+    SDL_AtomicSet(&update_probe_state, 1);
+    SDL_Thread *thread = SDL_CreateThread(check_update_worker, "GitHub update", NULL);
+    if (!thread) {
+        SDL_AtomicSet(&update_probe_state, 0);
+        update_probe_next = now + 15u * 60u * 1000u;
+        return;
+    }
+    SDL_DetachThread(thread);
 }
 
 static bool fetch_picks(void)
@@ -1344,15 +1395,31 @@ static void activate(void)
     case FTP_DETAIL:
         break;
     case UPDATE_CHECK: {
+        if (SDL_AtomicGet(&update_probe_state) == 1) {
+            notice("Checking GitHub in the background. Try again shortly.");
+            break;
+        }
+        finish_update_check(SDL_GetTicks());
         start_progress("Checking for updates");
-        const char *error = xbox_check_update(&available_update, progress);
-        checked_update = !error;
+        XboxUpdate candidate;
+        const char *error = xbox_check_update(&candidate, progress);
+        if (!error)
+            available_update = candidate;
+        if (!error) {
+            checked_update = true;
+            ui_set_update_available(xbox_update_newer(available_update.version, XBOX_APP_VERSION));
+        }
+        update_probe_next = SDL_GetTicks() + (error ? 15u * 60u * 1000u : 6u * 60u * 60u * 1000u);
         load_page();
         if (error && strcmp(error, "Canceled."))
             notice(error);
         break;
     }
     case UPDATE_INSTALL:
+        if (SDL_AtomicGet(&update_probe_state) == 1) {
+            notice("Checking GitHub in the background. Try again shortly.");
+            break;
+        }
         ask_confirmation("Install update and restart Retro?", "Install");
         break;
     case UPDATE_TEST: {
@@ -1488,6 +1555,10 @@ static void confirm(void)
         back();
         notice(error ? error : "Deleted.");
     } else if (r->action == UPDATE_INSTALL) {
+        if (SDL_AtomicGet(&update_probe_state) == 1) {
+            notice("Checking GitHub in the background. Try again shortly.");
+            return;
+        }
         start_progress("Downloading Xbox update");
         const char *error = xbox_install_update(&available_update, progress);
         if (error && strcmp(error, "Canceled."))
@@ -1745,8 +1816,22 @@ int main(void)
     Uint32 ftp_check_at = 0;
     bool first_frame = true;
     bool picks_network_started = false, picks_network_ready = false;
+    update_probe_next = SDL_GetTicks() + 3000;
+    Uint32 update_probe_poll_at = update_probe_next;
     while (!dashboard_reset_requested()) {
         Uint32 ticks = SDL_GetTicks();
+        if (!startup_logo && !first_frame) {
+            finish_update_check(ticks);
+            if (SDL_TICKS_PASSED(ticks, update_probe_poll_at) &&
+                SDL_TICKS_PASSED(ticks, update_probe_next) &&
+                SDL_AtomicGet(&update_probe_state) == 0) {
+                update_probe_poll_at = ticks + 5000;
+                char address[16];
+                uint32_t netmask;
+                if (local_network_address(address, &netmask))
+                    start_update_check(ticks);
+            }
+        }
         if (!startup_logo && !first_frame && *prefs.token) {
             finish_picks_check();
             if (!picks_network_started) {

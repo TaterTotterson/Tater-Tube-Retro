@@ -58,6 +58,20 @@ Item {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             spacing: frame.unit * 2.5
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: root.appUpdateAvailable && !bar.showingVolume
+                width: updateText.implicitWidth + frame.unit * 2.8
+                height: frame.unit * 5.4
+                color: root.accentColor
+                RetroText {
+                    id: updateText
+                    anchors.centerIn: parent
+                    text: "UPDATE"
+                    color: root.surfaceColor
+                    font.pixelSize: Math.round(frame.unit * 3.1)
+                }
+            }
             RetroText {
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.vcrClockText || ""

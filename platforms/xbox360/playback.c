@@ -8,13 +8,14 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
-#include <stb_image.h>
+#include <xvid.h>
 #include <xsdk/audio.h>
 
 enum {
     VIDEO_WIDTH = 720,
     VIDEO_HEIGHT = 480,
-    VIDEO_FPS = 15,
+    VIDEO_FPS = 24,
+    XVID_PADDING = 64,
     AUDIO_RING = 8192,
     AUDIO_PREFILL = 1024,
 };
@@ -27,7 +28,51 @@ typedef struct {
 } Audio;
 
 static Audio audio;
-static unsigned char packet[AVI_PACKET_LIMIT];
+static unsigned char packet[AVI_PACKET_LIMIT + XVID_PADDING];
+static unsigned char video_pixels[VIDEO_WIDTH * VIDEO_HEIGHT * 4];
+
+static bool xvid_reset(void **decoder)
+{
+    if (*decoder) {
+        xvid_decore(*decoder, XVID_DEC_DESTROY, NULL, NULL);
+        *decoder = NULL;
+    }
+    xvid_dec_create_t create = {
+        .version = XVID_VERSION, .width = VIDEO_WIDTH, .height = VIDEO_HEIGHT, .num_threads = 1,
+    };
+    if (xvid_decore(NULL, XVID_DEC_CREATE, &create, NULL) < 0)
+        return false;
+    *decoder = create.handle;
+    return *decoder != NULL;
+}
+
+static bool xvid_frame(void *decoder, size_t length, bool *shown)
+{
+    *shown = false;
+    memset(packet + length, 0, XVID_PADDING);
+    xvid_dec_frame_t frame = {
+        .version = XVID_VERSION, .general = XVID_LOWDELAY,
+        .bitstream = packet, .length = (int)length,
+    };
+    frame.output.csp = XVID_CSP_RGBA;
+    frame.output.plane[0] = video_pixels;
+    frame.output.stride[0] = VIDEO_WIDTH * 4;
+    while (frame.length > 0) {
+        xvid_dec_stats_t stats = {.version = XVID_VERSION};
+        int consumed = xvid_decore(decoder, XVID_DEC_DECODE, &frame, &stats);
+        if (consumed <= 0 || consumed > frame.length)
+            return false;
+        if (stats.type > 0) {
+            for (size_t i = 3; i < sizeof(video_pixels); i += 4)
+                video_pixels[i] = 255;
+            *shown = true;
+            return true;
+        }
+        frame.bitstream = (unsigned char *)frame.bitstream + consumed;
+        frame.length -= consumed;
+    }
+    return true;
+}
 
 static void delay_ms(unsigned ms)
 {
@@ -148,9 +193,16 @@ static const char *play_avi(Response *response, bool wide, uint32_t width, uint3
         blit_close(&video);
         return "Could not open the Xbox 360 video renderer.";
     }
+    xvid_gbl_init_t init = {.version = XVID_VERSION, .cpu_flags = XVID_CPU_FORCE};
+    void *decoder = NULL;
+    if (xvid_global(NULL, XVID_GBL_INIT, &init, NULL) < 0 || !xvid_reset(&decoder)) {
+        blit_close(&video);
+        return "Could not open the Xbox 360 Xvid decoder.";
+    }
     AviReader reader = {.response = response};
     bool audio_active = false;
     uint32_t start = 0, frames = 0;
+    unsigned active_stream = 0;
     const char *error = NULL;
     for (;;) {
         size_t length;
@@ -175,13 +227,20 @@ static const char *play_avi(Response *response, bool wide, uint32_t width, uint3
                 break;
             continue;
         }
-        int w, h, components;
-        unsigned char *pixels = stbi_load_from_memory(packet, (int)length, &w, &h, &components, 4);
-        if (!pixels || w != VIDEO_WIDTH || h != VIDEO_HEIGHT) {
-            stbi_image_free(pixels);
-            error = "The server sent an invalid 480p video frame.";
+        if (reader.streams != active_stream) {
+            if (active_stream && !xvid_reset(&decoder)) {
+                error = "Could not reset the Xbox 360 Xvid decoder.";
+                break;
+            }
+            active_stream = reader.streams;
+        }
+        bool shown = false;
+        if (!xvid_frame(decoder, length, &shown)) {
+            error = "The server sent an invalid Xvid video frame.";
             break;
         }
+        if (!shown)
+            continue;
         uint32_t now = SDL_GetTicks();
         if (!frames)
             start = now;
@@ -192,8 +251,7 @@ static const char *play_avi(Response *response, bool wide, uint32_t width, uint3
         }
         while ((int32_t)(SDL_GetTicks() - due) < 0 && progress(0, 0))
             delay_ms(2);
-        bool displayed = progress(0, 0) && blit_present(&video, width, height, pixels);
-        stbi_image_free(pixels);
+        bool displayed = progress(0, 0) && blit_present(&video, width, height, video_pixels);
         if (!displayed) {
             error = "Could not present the video frame.";
             break;
@@ -202,6 +260,7 @@ static const char *play_avi(Response *response, bool wide, uint32_t width, uint3
     }
     if (audio_active)
         audio_close(frames && !error, progress);
+    xvid_decore(decoder, XVID_DEC_DESTROY, NULL, NULL);
     blit_close(&video);
     result->started = frames != 0;
     result->seconds = frames / VIDEO_FPS;
@@ -215,12 +274,12 @@ const char *play_video(const Server *server, Response *response, const Row *row,
     const char *error;
     if (!server_media(server, response, row, progress))
         error = response->error;
-    else if (!strcmp(response->output, "xbox-dvd-16x9-v1"))
+    else if (!strcmp(response->output, "xbox-xvid-16x9-v1"))
         error = play_avi(response, true, width, height, progress, result);
-    else if (!strcmp(response->output, "xbox-dvd-4x3-v1"))
+    else if (!strcmp(response->output, "xbox-xvid-4x3-v1"))
         error = play_avi(response, false, width, height, progress, result);
     else
-        error = "This stream needs Tater Tube Server's native Xbox 480p output.";
+        error = "Update Tater Tube Server for Xbox 360 Xvid playback.";
     disconnect(response);
     return error;
 }

@@ -24,7 +24,7 @@ YouTube playlists, and live broadcasts from your HDHomeRun. **PC Link** works wi
 ## Choose your device
 
 For a first install, open the [release page](https://github.com/TaterTotterson/Tater-Tube-Retro/releases)
-and look for **v2.1.0 or newer**. Pi and handheld images boot straight into
+and look for **v2.1.1 or newer**. Pi and handheld images boot straight into
 Retro. Steam Deck and Linux use an installer. Xbox consoles use a folder you
 copy to their hard drive.
 
@@ -86,10 +86,9 @@ Keep at least **4 GB free** during installation. Use your normal Linux account.
   [Install your own Xbox emulators](platforms/xbox/README.md#install-emulators)
   in the empty, named folders beside the launcher. The release includes the
   Sunshine PC Link client.
-- **Xbox 360** — Copy the extracted `Tater-Tube-Retro-Xbox360` folder to
-  `Hdd1:/Apps` and launch `default.xex` from a homebrew dashboard. For ROMs,
-  [install Salvia separately](platforms/xbox360/README.md#play-roms-through-salvia)
-  at `Hdd1:/Apps/Salvia`. The release includes MoonX360 for PC Link.
+- **Xbox 360** — Copy the complete extracted `Tater-Tube-Retro-Xbox360` folder
+  to `Hdd1:/Apps` and launch `default.xex` from a homebrew dashboard. The
+  release includes Salvia for ROMs and MoonX360 for PC Link beside the app.
 
 On either console, enter your server address and a pairing code on first
 launch. Add your own games and any required BIOS files; Retro downloads ROMs
@@ -242,6 +241,8 @@ do not transfer automatically to server games.
 Open **Settings → System → Check For Updates**. Retro selects the right
 update for your device and keeps your settings, saves, and downloads. Only
 reflash an SD card if the release instructions call for it.
+Retro also checks quietly after startup and shows **UPDATE** beside the clock
+when a newer build is available.
 
 **Already using the original Steam edition?** If the updater cannot find 2.0,
 close the app and [run the Retro installer](docs/STEAM-DECK-INSTALL.md#upgrading-from-the-original-steam-edition)
@@ -268,9 +269,8 @@ edition builds on [muOS](https://muos.dev) and its device support.
 The original Xbox app is built with [nxdk](https://github.com/XboxDev/nxdk)
 and bundles [Sunshine's Xbox client](https://github.com/SunshineStream/Sunshine-client)
 for PC Link. The Xbox 360 app is built with [xSDK](https://github.com/xenosworks/xsdk)
-and bundles [MoonX360](https://github.com/fransley2/MoonX360) for PC Link.
-Xbox 360 ROM play uses a separate installation of
-[Salvia](https://github.com/danibiker/Salvia). Original Xbox emulators are
+and bundles [MoonX360](https://github.com/fransley2/MoonX360) for PC Link and
+[Salvia](https://github.com/danibiker/Salvia) for ROMs. Original Xbox emulators are
 supplied by the user. Bundled components keep their own licenses and notices
 in the console release ZIPs.
 

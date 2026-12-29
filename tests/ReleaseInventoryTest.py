@@ -36,6 +36,8 @@ class ReleaseInventoryTest(unittest.TestCase):
         (xbox / (xbox_name + '.zip')).write_bytes(b'test-install-archive')
         xbox360 = self.artifacts / 'xbox360'
         xbox360.mkdir()
+        (xbox360 / f'Tater-Tube-Retro-{self.config["tag"]}-xbox360.xex').write_bytes(b'XEX2test-launcher')
+        (xbox360 / f'Tater-Tube-Retro-{self.config["tag"]}-xbox360-plugin.xex').write_bytes(b'XEX2test-guide')
         (xbox360 / f'Tater-Tube-Retro-{self.config["tag"]}-xbox360.zip').write_bytes(b'test-xbox360-installer')
         self.reports = self.root / 'inventories'
         self.make_reports()
@@ -114,9 +116,24 @@ class ReleaseInventoryTest(unittest.TestCase):
 
     def test_xbox360_installer_is_listed_in_release_downloads(self):
         output, files = self.collect()
-        name = f'Tater-Tube-Retro-{self.config["tag"]}-xbox360.zip'
-        self.assertIn(name, files)
-        self.assertIn(name, (output / 'release-notes.md').read_text())
+        name = f'Tater-Tube-Retro-{self.config["tag"]}-xbox360'
+        self.assertIn(name + '.zip', files)
+        self.assertIn(name + '.zip', (output / 'release-notes.md').read_text())
+        manifest = json.loads((output / 'assets/xbox360-update-manifest.json').read_text())
+        self.assertEqual(manifest, {
+            'target': 'xbox360',
+            'app_version': self.config['version'],
+            'binary_sha256': files[name + '.xex']['sha256'],
+            'binary_bytes': files[name + '.xex']['bytes'],
+            'plugin_sha256': files[name + '-plugin.xex']['sha256'],
+            'plugin_bytes': files[name + '-plugin.xex']['bytes'],
+        })
+
+    def test_missing_xbox360_update_binary_blocks_publication(self):
+        (self.artifacts / 'xbox360' / f'Tater-Tube-Retro-{self.config["tag"]}-xbox360.xex').unlink()
+        self.make_reports()
+        with self.assertRaisesRegex(ValueError, 'Xbox 360 release assets'):
+            self.collect()
 
     def test_missing_xbox360_inventory_blocks_publication(self):
         shutil.rmtree(self.reports / 'xbox360')

@@ -7,9 +7,11 @@
 #ifdef __XSDK__
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <netdb.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <xsdk/kernel.h>
 #include <xsdk/net.h>
 #elif defined(HOST)
 #include <arpa/inet.h>
@@ -24,11 +26,15 @@
 #include <lwip/netif.h>
 #include <lwip/netifapi.h>
 #include <lwip/netdb.h>
-#include <bearssl.h>
 // lwIP has already defined the signed size type on nxdk.
 #define _SSIZE_T_DEFINED
 #include <jitterentropy.h>
+#endif
+
+#if !defined(HOST)
+#include <bearssl.h>
 #include "https_anchors.h"
+#define GITHUB_TLS 1
 #endif
 
 #if !defined(HOST) && !defined(__XSDK__)
@@ -144,6 +150,8 @@ static bool ready(Response *r, bool write, unsigned timeout)
 {
     uint32_t start = SDL_GetTicks();
     do {
+        if (r->github && SDL_GetTicks() - r->github_started >= 120000)
+            return fail(r, "GitHub transfer timed out. Try again.");
         if (r->progress && !r->progress(r->received > SIZE_MAX ? SIZE_MAX : (size_t)r->received,
                                        r->total > SIZE_MAX ? SIZE_MAX : (size_t)r->total))
             return fail(r, "Canceled.");
@@ -165,7 +173,7 @@ static bool ready(Response *r, bool write, unsigned timeout)
     return fail(r, "Server timed out. Check the address and network.");
 }
 
-#ifdef NXDK_NETWORK
+#ifdef GITHUB_TLS
 typedef struct {
     br_ssl_client_context client;
     br_x509_minimal_context certificate;
@@ -188,11 +196,15 @@ static int tls_send(void *opaque, const unsigned char *data, size_t size)
 static bool start_tls(Response *r, const char *host)
 {
     char entropy[32];
+#ifdef __XSDK__
+    XeCryptRandom(entropy, sizeof(entropy));
+#else
     static struct rand_data *collector;
     if (!collector && !jent_entropy_init_ex(0, JENT_FORCE_FIPS))
         collector = jent_entropy_collector_alloc(0, JENT_FORCE_FIPS);
     if (!collector || jent_read_entropy(collector, entropy, sizeof(entropy)) != sizeof(entropy))
         return fail(r, "Xbox could not initialize secure networking.");
+#endif
     Https *tls = calloc(1, sizeof(*tls));
     if (!tls)
         return fail(r, "Not enough memory for HTTPS.");
@@ -213,7 +225,7 @@ static int refill(Response *r)
     if (r->pos < r->fill)
         return 1;
     int n;
-#ifdef NXDK_NETWORK
+#ifdef GITHUB_TLS
     if (r->secure) {
         Https *tls = r->secure;
         n = br_sslio_read(&tls->io, r->buffer, sizeof(r->buffer));
@@ -335,7 +347,7 @@ static bool exchange(Response *r, const char *address, const char *token, const 
                  token, *token ? "\r\n" : "", body ? (unsigned)strlen(body) : 0, body ? body : "");
     if (len < 0 || len >= (int)sizeof(header))
         return fail(r, "This server link is too long.");
-#ifdef NXDK_NETWORK
+#ifdef GITHUB_TLS
     if (r->secure) {
         Https *tls = r->secure;
         if (br_sslio_write_all(&tls->io, header, len) < 0 || br_sslio_flush(&tls->io) < 0) {
@@ -452,10 +464,13 @@ bool stream_request(Response *r, const char *address, const char *token, const c
 bool github_request(Response *r, const char *path, Progress progress)
 {
     reset_response(r, progress);
-#ifndef NXDK_NETWORK
+#ifndef GITHUB_TLS
     (void)path;
     return fail(r, "GitHub HTTPS is available in the Xbox build.");
 #else
+    uint32_t started = SDL_GetTicks();
+    r->github = true;
+    r->github_started = started;
     char url[3072];
     int length = snprintf(url, sizeof(url), "https://github.com%s", path);
     if (*path != '/' || length < 0 || (size_t)length >= sizeof(url))
@@ -501,6 +516,8 @@ bool github_request(Response *r, const char *path, Progress progress)
         }
         disconnect(r);
         reset_response(r, progress);
+        r->github = true;
+        r->github_started = started;
     }
     return fail(r, "GitHub redirected too many times.");
 #endif

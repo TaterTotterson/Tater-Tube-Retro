@@ -52,7 +52,7 @@ bool emulator_installed(const Emulator *emu)
 {
     (void)emu;
     struct stat st;
-    return !stat("hdd:/Apps/Salvia/default.xex", &st) && S_ISREG(st.st_mode);
+    return !stat("game:/salvia/default.xex", &st) && S_ISREG(st.st_mode);
 }
 
 bool pcsxbox_v25_installed(void)

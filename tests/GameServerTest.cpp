@@ -383,6 +383,7 @@ Item {
  property string globalFont: vcr.name
  property var hints: ({select:"A", back:"B"})
  property string vcrClockText: "8:44 PM"
+ property bool appUpdateAvailable: false
  property var platformCapabilities: ({})
  function uiFont(scale) { return sh*scale*1.25 }
  property alias page: loader.item

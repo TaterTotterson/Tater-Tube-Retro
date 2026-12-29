@@ -1,9 +1,9 @@
 {
-  "version": "2.1.0",
+  "version": "2.1.1",
   "notes": [
-    "Original Xbox and Xbox 360 now have their own Retro dashboards, with movies, TV, music, Game Center and Tater's Picks. The release ZIPs include PC Link companions and folders for your own emulators.",
-    "Xbox 360 adds a Tater Tube Guide with file browsing, installed games, recent games and apps. The Guide's row highlight follows your Retro color setting.",
-    "Across Raspberry Pi, handhelds, Steam Deck and Linux PCs, the full-width lists, page controls, Tube library menu and server-backed Over The Air screen make browsing more consistent.",
-    "Tater's Picks and Tape Deck improvements bring artwork, narration and smoother music playback to the console dashboards."
+    "All devices now check for updates in the background and show UPDATE beside the clock when a newer build is ready.",
+    "Original Xbox and Xbox 360 use Xvid video playback. Xbox adds smoother Tape Deck audio, clearer app volume, and a more reliable GitHub updater.",
+    "Xbox 360 adds in-app GitHub updates for Retro and its Guide plugin, a Guide version that follows the installed app, and automatic cleanup of older paused game downloads when space is needed.",
+    "The Xbox 360 release ZIP now includes Salvia for ROMs alongside MoonX360 for PC Link. Companion apps in an existing installation are updated by copying their folders from the ZIP."
   ]
 }

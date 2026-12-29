@@ -7,6 +7,7 @@
 #include <time.h>
 #ifndef HOST
 #include <hal/video.h>
+#include <windows.h>
 #include "assets.h"
 #endif
 #include "icons.h"
@@ -546,6 +547,43 @@ static void wordmark(void)
     text(normal, badge, badge_x + badge_padding, 44, badge_width - badge_padding, BG);
 }
 
+static bool update_available;
+
+void ui_set_update_available(bool available)
+{
+    update_available = available;
+}
+
+static void header_clock(int right, int y)
+{
+    char clock[20] = "--:--";
+#ifdef HOST
+    time_t now = time(NULL);
+    struct tm *local = localtime(&now);
+    unsigned hour = local ? (unsigned)local->tm_hour : 24;
+    unsigned minute = local ? (unsigned)local->tm_min : 60;
+#else
+    SYSTEMTIME local;
+    GetLocalTime(&local);
+    unsigned hour = local.wHour;
+    unsigned minute = local.wMinute;
+#endif
+    if (hour < 24 && minute < 60) {
+        unsigned twelve = hour % 12;
+        snprintf(clock, sizeof(clock), "%u:%02u %s", twelve ? twelve : 12, minute,
+                 hour < 12 ? "AM" : "PM");
+    }
+    int clock_width = label_width(small, clock);
+    text(small, clock, right - clock_width, y, clock_width + 2, INK);
+    if (update_available) {
+        const char *badge = "UPDATE";
+        int badge_width = label_width(small, badge) + 14;
+        int badge_x = right - clock_width - badge_width - 14;
+        rect(badge_x, y - 2, badge_width, 23, ACCENT);
+        text(small, badge, badge_x + 7, y, badge_width - 12, BG);
+    }
+}
+
 static void header(const char *title)
 {
     SDL_SetRenderDrawColor(screen, (Uint8)(BG >> 16), (Uint8)(BG >> 8), (Uint8)BG, 255);
@@ -556,13 +594,7 @@ static void header(const char *title)
         icon(ICON_BACK, 34, 42, ACCENT);
         text(big, title, 69, 40, canvas_width - 215, INK);
     }
-    time_t now = time(NULL);
-    struct tm *local = localtime(&now);
-    if (local) {
-        char clock[20];
-        snprintf(clock, sizeof(clock), "%02d:%02d", local->tm_hour, local->tm_min);
-        text(normal, clock, canvas_width - 100, 44, 75, INK);
-    }
+    header_clock(canvas_width - 35, 46);
     rect(34, 80, canvas_width - 68, 2, RULE);
     rect(34, 400, canvas_width - 68, 2, RULE);
 }
@@ -1278,16 +1310,7 @@ void mixtape(const TapeDeckView *view)
     SDL_SetTextureColorMod(icon_atlas, ACCENT >> 16, ACCENT >> 8, ACCENT);
     SDL_RenderCopy(screen, icon_atlas, &glyph, &glyph_area);
     text(logo, "TAPE DECK", x + 48, 10, span - 140, INK);
-    time_t now = time(NULL);
-    struct tm *local = localtime(&now);
-    if (local) {
-        char clock[20];
-        int hour = local->tm_hour % 12;
-        snprintf(clock, sizeof(clock), "%d:%02d %s", hour ? hour : 12, local->tm_min,
-                 local->tm_hour < 12 ? "AM" : "PM");
-        int width = label_width(small, clock);
-        text(small, clock, x + span - width, 20, width + 2, INK);
-    }
+    header_clock(x + span, 20);
     rect(x, 54, span, 2, RULE);
 
     if (view->queue_open) {

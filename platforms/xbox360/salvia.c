@@ -6,7 +6,7 @@
 #include <sys/stat.h>
 
 #ifndef SALVIA_DIR
-#define SALVIA_DIR "hdd:/Apps/Salvia"
+#define SALVIA_DIR "game:/salvia"
 #endif
 enum { FILE_PATH = 512 };
 
@@ -28,10 +28,16 @@ static bool file_size(const char *path, unsigned expected)
     return !stat(path, &st) && S_ISREG(st.st_mode) && st.st_size == (off_t)expected;
 }
 
-bool salvia_available(void)
+const char *salvia_executable(void)
 {
     struct stat st;
-    return !stat(SALVIA_DIR "/default.xex", &st) && S_ISREG(st.st_mode);
+    static const char path[] = SALVIA_DIR "/default.xex";
+    return !stat(path, &st) && S_ISREG(st.st_mode) ? path : NULL;
+}
+
+bool salvia_available(void)
+{
+    return salvia_executable() != NULL;
 }
 
 static bool directories(const char *path)
@@ -151,7 +157,7 @@ const char *salvia_prepare(const Server *server, Response *response, const Downl
 {
     char path[FILE_PATH], marker[FILE_PATH], expected[8192];
     if (!salvia_available())
-        return "Install Salvia in Hdd1:/Apps/Salvia first.";
+        return "Install Salvia in Retro/salvia first.";
     if (system >= XBOX_EMULATOR_COUNT || !game_path(rom, system, rom->name, path) ||
         !stamp(rom, system, marker))
         return "This ROM has an unsupported file path.";
@@ -180,10 +186,13 @@ const char *salvia_prepare(const Server *server, Response *response, const Downl
     }
     if (!game_path(rom, system, rom->name, path))
         return "This ROM has an unsupported file path.";
-    // Salvia's launch data is --core=<DLL basename>|<absolute ROM path>.
-    for (char *p = path; *p; ++p)
+    // After the launch, game: points at the bundled Salvia folder.
+    const char *relative = path + strlen(SALVIA_DIR);
+    int n = snprintf(launch_data, 512, "--core=%s|game:%s", cores[system], relative);
+    if (n <= 0 || n >= 512)
+        return "ROM path is too long to launch.";
+    for (char *p = launch_data; *p; ++p)
         if (*p == '/')
             *p = '\\';
-    int n = snprintf(launch_data, 512, "--core=%s|%s", cores[system], path);
-    return n > 0 && n < 512 ? NULL : "ROM path is too long to launch.";
+    return NULL;
 }

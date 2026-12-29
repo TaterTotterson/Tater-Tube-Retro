@@ -361,42 +361,16 @@ static void check_video_fit(int width, int height)
 
 static void check_channel_playback(int width, int height)
 {
-    SDL_Surface *picture = SDL_CreateRGBSurfaceWithFormat(0, 720, 480, 24, SDL_PIXELFORMAT_RGB24);
+    static uint16_t picture[XBOX_VIDEO_WIDTH * XBOX_VIDEO_HEIGHT];
     SDL_Surface *logo = SDL_CreateRGBSurfaceWithFormat(0, 16, 16, 32, SDL_PIXELFORMAT_ARGB8888);
     SDL_Surface *badge = channel_badge("03  Test Channel");
-    assert(picture && logo && badge);
-    assert(!SDL_FillRect(picture, NULL, SDL_MapRGB(picture->format, 0, 220, 0)));
+    assert(logo && badge);
+    for (size_t i = 0; i < SDL_arraysize(picture); ++i)
+        picture[i] = 0x03e0;
     assert(!SDL_FillRect(logo, NULL, SDL_MapRGB(logo->format, 255, 0, 0)));
-
-    unsigned char jpeg[16384];
-    SDL_RWops *encoded = SDL_RWFromMem(jpeg, sizeof(jpeg));
-    assert(encoded && !IMG_SaveJPG_RW(picture, encoded, 0, 65));
-    size_t length = (size_t)SDL_RWtell(encoded);
-    assert(length > 0 && length < sizeof(jpeg));
-    SDL_RWclose(encoded);
-    SDL_FreeSurface(picture);
-
-    // A placeholder before the first picture and another between pictures.
-    stream = (Response){.fd = -1, .known = true};
-    SDL_RWops *avi_body = SDL_RWFromMem(stream.buffer, sizeof(stream.buffer));
-    assert(avi_body);
-    assert(SDL_RWwrite(avi_body, "RIFF\0\0\0\0movi", 1, 12) == 12);
-    for (int i = 0; i < 2; ++i) {
-        assert(SDL_RWwrite(avi_body, "00dc\0\0\0\0", 1, 8) == 8);
-        assert(SDL_RWwrite(avi_body, "00dc", 1, 4) == 4);
-        assert(SDL_WriteLE32(avi_body, (Uint32)length));
-        assert(SDL_RWwrite(avi_body, jpeg, 1, length) == length);
-        if (length & 1)
-            assert(SDL_WriteU8(avi_body, 0));
-    }
-    stream.fill = stream.total = SDL_RWtell(avi_body);
-    SDL_RWclose(avi_body);
-
-    assert(xbox_video_open(XBOX_VIDEO_DVD_STANDARD));
+    assert(xbox_video_open(XBOX_VIDEO_LEGACY));
     xbox_video_channel_hud(badge, logo, CHANNEL_LOGO_TOP_LEFT);
-    frame = 0;
-    playing = false;
-    assert(avi(XBOX_VIDEO_DVD_STANDARD) && frame == 3);
+    assert(xbox_video_frame(picture));
     int picture_width = height * 4 / 3;
     int left = (width - picture_width) / 2;
     SDL_Rect sample = {left + picture_width / 18 + 1, height / 16 + 1, 1, 1};
@@ -799,9 +773,9 @@ int main(int argc, char **argv)
     unsigned through;
     const uint64_t needed[] = {8, 8, 8};
     XboxInstallCandidate candidates[] = {
-        {'E', 12, 900, 0}, // Played yesterday.
-        {'G', 3, 100, 1},  // Played two months ago.
-        {'G', 2, 400, 2},
+        {'E', 12, 900, 0, false}, // Played yesterday.
+        {'G', 3, 100, 1, false},  // Played two months ago.
+        {'G', 2, 400, 2, false},
     };
     assert(xbox_install_drive((uint64_t[]){2, 4, 16}, needed, candidates, 3, &through) == 'G');
     assert(through == 0); // A free drive wins even when other drives have games to evict.
@@ -811,6 +785,13 @@ int main(int argc, char **argv)
     assert(through == 2 && candidates[1].index == 2);
     assert(!xbox_install_drive((uint64_t[]){2, 4, 0}, needed, candidates, 2, &through));
     assert(through == 0); // Deleting both G: installs still would not make the game fit.
+    XboxInstallCandidate paused_installs[] = {
+        {'G', 5, 900, 0, false},
+        {'G', 2, 200, 1, true},
+        {'G', 3, 100, 2, true},
+    };
+    assert(xbox_install_drive((uint64_t[]){0, 0, 3}, needed, paused_installs, 3, &through) == 'G');
+    assert(through == 2 && paused_installs[0].index == 2 && paused_installs[1].index == 1);
     assert(xbox_install_path_valid("Data/Map 01.bin"));
     assert(!xbox_install_path_valid("Data/../default.xbe"));
     assert(!xbox_install_path_valid("Data\\default.xbe"));

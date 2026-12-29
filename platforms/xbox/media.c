@@ -536,7 +536,8 @@ static uint32_t u32(const unsigned char *b)
 
 static unsigned video_frame_rate(XboxVideoFormat format)
 {
-    return format == XBOX_VIDEO_DVD_STANDARD || format == XBOX_VIDEO_DVD_WIDE ? 15u : 24u;
+    (void)format;
+    return 24u;
 }
 
 // The server sends video frames and stereo S16 samples in AVI chunks.
@@ -548,7 +549,6 @@ static bool avi(XboxVideoFormat format)
         unsigned char packet[PACKET_LIMIT + XBOX_XVID_PADDING];
         uint16_t pixels[XBOX_VIDEO_WIDTH * XBOX_VIDEO_HEIGHT];
     } data;
-    bool dvd = format != XBOX_VIDEO_LEGACY;
     unsigned fps = video_frame_rate(format);
     unsigned char hdr[8];
     bool header = false;
@@ -590,7 +590,7 @@ static bool avi(XboxVideoFormat format)
                     ++frame;
                 continue;
             }
-            if (!dvd && len != sizeof(data.pixels))
+            if (!xbox_video_is_xvid(format) && len != sizeof(data.pixels))
                 return false;
             if (!playing) {
                 start = SDL_GetTicks();
@@ -613,8 +613,6 @@ static bool avi(XboxVideoFormat format)
                 if (result == XBOX_FRAME_BUFFERED)
                     continue;
                 drawn = result == XBOX_FRAME_SHOWN;
-            } else if (dvd) {
-                drawn = xbox_video_jpeg(data.packet, len);
             } else {
                 drawn = xbox_video_frame(data.pixels);
             }
@@ -787,8 +785,13 @@ void play_media(void)
         free(stations);
         return;
     }
-    const bool xvid_available = xbox_video_can_xvid();
-    bool allow_xvid = xvid_available;
+#ifndef HOST
+    if (!xbox_video_can_xvid()) {
+        strcpy(message, "Xvid playback is unavailable at this Xbox display mode.");
+        free(stations);
+        return;
+    }
+#endif
     unsigned position = rows[page->selected].action == MOVIE ? rows[page->selected].number : 0;
     unsigned retries = 0;
     unsigned failed_programs = 0;
@@ -823,7 +826,6 @@ void play_media(void)
                 show_public_badge = true;
                 failed_programs = 0;
             }
-            allow_xvid = xvid_available;
             SDL_FreeSurface(badge);
             SDL_FreeSurface(logo);
             badge = channel_badge(row->title);
@@ -840,8 +842,6 @@ void play_media(void)
             if (program_ready) {
                 if (advance_public_tv || new_channel || first_program)
                     select_public_program(station, advance_public_tv, SDL_GetTicks());
-                if (advance_public_tv)
-                    allow_xvid = xvid_available;
                 snprintf(program_path, sizeof(program_path), PUBLIC_URL "/%.128s/%s/stream?quality=360",
                          row->link, station->videos[station->current].id);
                 link = program_path;
@@ -852,24 +852,17 @@ void play_media(void)
         const char *format = "xbox-avi-v1";
         const char *quality = ui_width() > UI_SD_WIDTH ? "&retro_quality=dvd&retro_display=wide"
                                                        : "&retro_quality=dvd";
-        snprintf(path, sizeof(path), "%s%cretro_output=%s&retro_start=%u%s%s", link,
-                 strchr(link, '?') ? '&' : '?', format, position, quality,
-                 allow_xvid ? "&retro_codec=mpeg4" : "");
+        snprintf(path, sizeof(path), "%s%cretro_output=%s&retro_start=%u%s&retro_codec=mpeg4", link,
+                 strchr(link, '?') ? '&' : '?', format, position, quality);
         bool ok = program_ready && !back_requested && !skip && !playback_stopped &&
                   stream_request(&stream, prefs.address, prefs.token, path, control);
-        XboxVideoFormat video_format = XBOX_VIDEO_LEGACY;
+        XboxVideoFormat video_format = XBOX_VIDEO_XVID_STANDARD;
         bool unsupported_output = false;
-        if (ok && strcmp(stream.output, format)) {
-            if (!strcmp(stream.output, "xbox-dvd-16x9-v1"))
-                video_format = XBOX_VIDEO_DVD_WIDE;
-            else if (!strcmp(stream.output, "xbox-dvd-4x3-v1"))
-                video_format = XBOX_VIDEO_DVD_STANDARD;
-            else if (allow_xvid && !strcmp(stream.output, "xbox-xvid-16x9-v1"))
+        if (ok) {
+            if (!strcmp(stream.output, "xbox-xvid-16x9-v1"))
                 video_format = XBOX_VIDEO_XVID_WIDE;
-            else if (allow_xvid && !strcmp(stream.output, "xbox-xvid-4x3-v1"))
-                video_format = XBOX_VIDEO_XVID_STANDARD;
-            else {
-                strcpy(message, "Update Tater Tube Server for native Xbox playback.");
+            else if (strcmp(stream.output, "xbox-xvid-4x3-v1")) {
+                strcpy(message, "Update Tater Tube Server for Xbox Xvid playback.");
                 unsupported_output = true;
                 ok = false;
             }
@@ -914,13 +907,6 @@ void play_media(void)
             ok = false;
         }
         if (program_ready && !ok && !skip && !back_requested && !playback_stopped && !unsupported_output) {
-            if (allow_xvid && (stream.status == 422 || (xbox_video_is_xvid(video_format) &&
-                                                       (decode_failed || (!frame && retries))))) {
-                allow_xvid = false;
-                position = row->action == MOVIE ? at : 0;
-                message[0] = 0;
-                continue;
-            }
             bool retryable = stream.status == 0 || stream.status >= 500 ||
                              (stream.status == 200 && (!decode_failed || ended_early));
             if (retryable && strcmp(stream.error, "Canceled.") && retries == 0) {

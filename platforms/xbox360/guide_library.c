@@ -177,8 +177,8 @@ static const char *core_for_folder(const char *folder, const char *filename)
 
 static void scan_roms(GuideLibrary *library)
 {
-    static const char root[] = "hdd:/Apps/Salvia/roms";
-    if (!file_is_regular("hdd:/Apps/Salvia/default.xex")) return;
+    static const char root[] = "game:/salvia/roms";
+    if (!salvia_available()) return;
     DIR *systems = opendir(root);
     if (!systems) return;
     struct dirent *system;
@@ -207,9 +207,10 @@ static void scan_roms(GuideLibrary *library)
                 char rom[GUIDE_GAME_PATH_SIZE], launch[GUIDE_GAME_PATH_SIZE];
                 n = snprintf(rom, sizeof(rom), "%s/%s", game_dir, file->d_name);
                 if (n < 0 || (size_t)n >= sizeof(rom) || !file_is_regular(rom)) continue;
-                for (char *p = rom; *p; ++p) if (*p == '/') *p = '\\';
-                n = snprintf(launch, sizeof(launch), "--core=%s|%s", core, rom);
+                n = snprintf(launch, sizeof(launch), "--core=%s|game:%s", core,
+                             rom + sizeof("game:/salvia") - 1);
                 if (n < 0 || (size_t)n >= sizeof(launch)) continue;
+                for (char *p = launch; *p; ++p) if (*p == '/') *p = '\\';
                 char title[GUIDE_GAME_TITLE_SIZE], label_path[GUIDE_GAME_PATH_SIZE];
                 n = snprintf(label_path, sizeof(label_path), "%s/.tater-title", game_dir);
                 FILE *label = n > 0 && (size_t)n < sizeof(label_path)
@@ -327,6 +328,36 @@ static void publish_index(const char *part, const char *target,
         xsdk_log_write("Retro Guide: indexed %u %s", library->count, description);
 }
 
+static void remove_old_rom_recents(void)
+{
+    FILE *old = fopen(recent_path, "rb");
+    if (!old) return;
+    GuideGameHeader header;
+    GuideGame recent[GUIDE_RECENT_LIMIT];
+    bool valid = fread(&header, sizeof(header), 1, old) == 1 &&
+                 !memcmp(header.magic, "TTRCB2", 6) &&
+                 header.count <= GUIDE_RECENT_LIMIT &&
+                 fread(recent, sizeof(*recent), header.count, old) == header.count;
+    fclose(old);
+    if (!valid) return;
+    unsigned kept = 0;
+    for (unsigned i = 0; i < header.count; ++i) {
+        if (recent[i].kind == 'R' &&
+            (!memchr(recent[i].path, 0, sizeof(recent[i].path)) ||
+             !strstr(recent[i].path, "|game:\\roms\\")))
+            continue;
+        recent[kept++] = recent[i];
+    }
+    if (kept == header.count) return;
+    FILE *file = fopen("game:/guide-recent.part", "wb");
+    if (!file) return;
+    header.count = kept;
+    bool written = fwrite(&header, sizeof(header), 1, file) == 1 &&
+                   (!kept || fwrite(recent, sizeof(*recent), kept, file) == kept);
+    if (fclose(file) || !written || rename("game:/guide-recent.part", recent_path))
+        xsdk_log_write("Retro Guide: could not clear old Salvia recents");
+}
+
 static void *scan_library(void *unused)
 {
     (void)unused;
@@ -349,6 +380,7 @@ static void *scan_library(void *unused)
 
 void guide_library_start(void)
 {
+    remove_old_rom_recents();
     pthread_t thread;
     if (!pthread_create(&thread, NULL, scan_library, NULL))
         (void)pthread_detach(thread);
@@ -357,10 +389,10 @@ void guide_library_start(void)
 static void save_rom_title(const char *title, const char *launch)
 {
     const char *rom = strchr(launch, '|');
-    static const char prefix[] = "hdd:\\Apps\\Salvia\\roms\\";
+    static const char prefix[] = "game:\\roms\\";
     if (!rom || strncmp(rom + 1, prefix, sizeof(prefix) - 1)) return;
     char path[GUIDE_GAME_PATH_SIZE];
-    int n = snprintf(path, sizeof(path), "%s", rom + 1);
+    int n = snprintf(path, sizeof(path), "game:/salvia/%s", rom + 1 + sizeof("game:\\") - 1);
     if (n < 0 || (size_t)n >= sizeof(path)) return;
     for (char *p = path; *p; ++p) if (*p == '\\') *p = '/';
     char *last = strrchr(path, '/');

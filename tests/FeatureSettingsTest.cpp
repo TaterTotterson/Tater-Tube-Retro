@@ -14,6 +14,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QThreadPool>
+#include <QTimer>
 #include <QUrlQuery>
 #include <QtTest>
 
@@ -24,12 +25,53 @@ private slots:
     void rapidMenuCues();
     void downloadCue();
     void systemSettings();
+    void updateNotice();
     void picks();
     void layouts_data();
     void layouts();
     void features_data();
     void features();
 };
+
+void FeatureSettingsTest::updateNotice()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QByteArray previousUrl = qgetenv("MP240_UPDATE_MANIFEST_URL");
+    const QString previousVersion = QCoreApplication::applicationVersion();
+    const auto restore = qScopeGuard([previousUrl, previousVersion] {
+        if (previousUrl.isNull()) qunsetenv("MP240_UPDATE_MANIFEST_URL");
+        else qputenv("MP240_UPDATE_MANIFEST_URL", previousUrl);
+        QCoreApplication::setApplicationVersion(previousVersion);
+    });
+    QCoreApplication::setApplicationVersion(QStringLiteral("2.1.0"));
+    const QString path = temporary.filePath(QStringLiteral("update.json"));
+    qputenv("MP240_UPDATE_MANIFEST_URL", QUrl::fromLocalFile(path).toEncoded());
+    auto writeManifest = [&path](const QString &version) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) return false;
+        const QJsonObject manifest{{"version", "v" + version}, {"app_version", version},
+                                   {"source_archive", "https://example.test/update.tar.gz"}};
+        return file.write(QJsonDocument(manifest).toJson()) > 0;
+    };
+    QVERIFY(writeManifest(QStringLiteral("2.2.0")));
+    AppCore core(temporary.path(), temporary.path());
+    QSignalSpy available(&core, &AppCore::updateAvailabilityChanged);
+    QSignalSpy manual(&core, &AppCore::updateCheckFinished);
+    auto *timer = core.findChild<QTimer *>(QStringLiteral("backgroundUpdateCheck"));
+    QVERIFY(timer);
+    timer->start(0);
+    QTRY_VERIFY(core.updateAvailable());
+    QCOMPARE(available.size(), 1);
+    QCOMPARE(manual.size(), 0);
+
+    QVERIFY(writeManifest(QStringLiteral("2.1.0")));
+    core.checkForUpdates();
+    QTRY_COMPARE(manual.size(), 1);
+    QVERIFY(!core.updateAvailable());
+    QCOMPARE(available.size(), 2);
+    QCOMPARE(manual.constFirst().at(0).toMap().value("status").toString(), QStringLiteral("current"));
+}
 
 void FeatureSettingsTest::rapidMenuCues()
 {
@@ -262,6 +304,7 @@ Item {
     property int restores: 0
     function clampInt(value, lo, hi, fallback) { return value === undefined ? fallback : Math.max(lo,Math.min(hi,value)) }
     property string vcrClockText: "8:44 PM"
+    property bool appUpdateAvailable: false
     function isBackKey(key) { return key === Qt.Key_Escape }
     property QtObject deviceSettingsBackend: QtObject {
         property int batteryPercent: 85
