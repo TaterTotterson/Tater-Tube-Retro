@@ -1,0 +1,18 @@
+--- a/src/present.c
++++ b/src/present.c
+@@ -268,10 +268,12 @@ void xsdk_present_end(void)
+ 	Shown *const shown = &present.shown[frame % QUEUE_SLOTS];
+ 	*shown = (Shown){ .address = present.addresses[index], .size = present.own_size };
+ 	GpuSurface system;
+ 	if (xsdk_gpu_swap(present.buffers[index], present.width, present.height, &system)) {
+ 		if (present.sized) {
+-			shown->address = system.address;
+-			shown->system = true;
+-			(void)xsdk_display_plan(system.width, system.height, system.pitch, &shown->size);
++			static bool guide_hide_logged;
++			if (!guide_hide_logged) {
++				guide_hide_logged = true;
++				xsdk_log_write("present: diagnostic hiding XAM surface while 720p remains active");
++			}
+ 			present.system_frames = present.system_frames + 1;
+ 		} else if (!present.unshown_logged) {

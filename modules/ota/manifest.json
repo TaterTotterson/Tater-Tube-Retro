@@ -10,12 +10,6 @@
       "label": "ENABLED",
       "type": "toggle",
       "default": "ON"
-    },
-    {
-      "key": "hdhomerun_host",
-      "label": "HDHOMERUN ADDRESS",
-      "type": "text",
-      "default": ""
     }
   ]
 }

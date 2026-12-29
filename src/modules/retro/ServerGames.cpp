@@ -1,9 +1,11 @@
 #include "RetroBackend.h"
 #include "GamePortCatalog.h"
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QTimer>
 #include <QUrlQuery>
+#include <QUuid>
 #include <QtConcurrent/QtConcurrent>
 #include <algorithm>
 
@@ -27,12 +29,25 @@ QVariantMap systemItem(const QString &id, const QString &label, int count)
 
 void RetroBackend::initServerGames()
 {
+    m_playbackHeartbeat.setInterval(30'000);
+    connect(&m_playbackHeartbeat, &QTimer::timeout, this, [this] { reportGamePlayback(true); });
     // A failed launch must not redirect the next local game into a server save directory.
     connect(this, &RetroBackend::errorOccurred, this, [this] {
         if (!m_process) { m_serverSession.clear(); m_sessionServer.reset(); }
     });
-    connect(this, &RetroBackend::gameStarted, this, [this] {
-        if (m_sessionServer) m_playTimer.start();
+    connect(this, &RetroBackend::gameStarted, this, [this](const QString &title) {
+        if (!m_sessionServer || m_playTimer.isValid()) return;
+        m_playTimer.start();
+        m_playbackStartedAtMS = qMax(QDateTime::currentMSecsSinceEpoch(), m_playbackStartedAtMS + 1);
+        m_playbackReport = {
+            {"session_id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+            {"started_at_ms", m_playbackStartedAtMS},
+            {"game_id", m_serverSession.value("id").toString()},
+            {"system", m_serverSession.value("system").toString()},
+            {"title", title.simplified().left(240)},
+        };
+        reportGamePlayback(true);
+        m_playbackHeartbeat.start();
     });
     connect(this, &RetroBackend::gameFinished, this, [this] {
         if (!m_process) { m_serverSession.clear(); m_sessionServer.reset(); }
@@ -346,6 +361,7 @@ void RetroBackend::beginServerGame(const QString &system, const QString &path, c
             emit errorOccurred("GAME SOURCE CHANGED"); return;
         }
         m_serverSession = result;
+        m_serverSession["system"] = system;
         m_sessionServer = server;
         m_playTimer.invalidate();
         const auto file = result.value("path").toString();
@@ -366,8 +382,19 @@ void RetroBackend::beginServerGame(const QString &system, const QString &path, c
     }));
 }
 
+void RetroBackend::reportGamePlayback(bool playing)
+{
+    if (!m_sessionServer || !m_playTimer.isValid() || m_playbackReport.isEmpty()) return;
+    m_playbackReport["state"] = playing ? "playing" : "stopped";
+    m_playbackReport["elapsed_seconds"] = qMin(qint64(31*86400), m_playTimer.elapsed() / 1000);
+    m_sessionServer->reportPlayback(m_playbackNetwork, m_playbackReport);
+}
+
 void RetroBackend::finishServerGame()
 {
+    m_playbackHeartbeat.stop();
+    reportGamePlayback(false);
+    m_playbackReport = {};
     auto server = std::move(m_sessionServer);
     const auto session = m_serverSession;
     m_serverSession.clear();

@@ -169,16 +169,6 @@ FocusScope {
         moonlightBackend.launch_app(name)
     }
 
-    function pageAppList(direction) {
-        if (apps.length === 0) return
-        var rowHeight = root.sh * 0.0583333
-        var rows = Math.max(1, Math.floor(appList.height / rowHeight) - 1)
-        var next = Math.max(0, Math.min(appList.count - 1, appList.currentIndex + direction * rows))
-        appList.currentIndex = next
-        currentAppIndex = next
-        appList.positionViewAtIndex(next, ListView.Contain)
-    }
-
     function returnFromMessage() {
         var targetMode = messageReturnMode
         messageReturnMode = ""
@@ -225,11 +215,8 @@ FocusScope {
                 appList.currentIndex = Math.min(appList.count - 1, appList.currentIndex + 1)
                 currentAppIndex = appList.currentIndex
                 event.accepted = true
-            } else if (event.key === Qt.Key_Left || event.key === Qt.Key_PageUp) {
-                pageAppList(-1)
-                event.accepted = true
-            } else if (event.key === Qt.Key_Right || event.key === Qt.Key_PageDown) {
-                pageAppList(1)
+            } else if (ListNavigation.page(appList, ListNavigation.direction(event.key), chrome.row)) {
+                currentAppIndex = appList.currentIndex
                 event.accepted = true
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
                 launchSelectedApp()

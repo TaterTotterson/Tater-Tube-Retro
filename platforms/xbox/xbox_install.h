@@ -1,0 +1,28 @@
+#ifndef TATER_XBOX_INSTALL_H
+#define TATER_XBOX_INSTALL_H
+
+#include "http.h"
+
+typedef struct {
+    char id[65], version[80];
+} XboxGame;
+
+typedef bool (*InstallProgress)(uint64_t received, uint64_t total);
+
+typedef struct {
+    char drive;
+    uint64_t bytes, last_played;
+    unsigned index;
+} XboxInstallCandidate;
+
+bool xbox_install_path_valid(const char *path);
+bool xbox_install_version_valid(const char *version);
+char xbox_install_drive(const uint64_t available[3], const uint64_t required[3],
+                        XboxInstallCandidate *candidates, unsigned count, unsigned *through);
+void add_xbox_game(const XboxGame *game, const char *title, const char *detail, const char *cover);
+void scan_xbox_cache(void);
+bool xbox_cached_game(const XboxGame *game, char path[256]);
+const char *install_xbox_game(const XboxGame *game, const char *title, Response *response, char path[256],
+                             Progress connecting, InstallProgress progress);
+
+#endif

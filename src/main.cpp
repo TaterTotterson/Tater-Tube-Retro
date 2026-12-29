@@ -30,7 +30,6 @@
 #include "modules/usenet/UsenetBackend.h"
 #include "audio/MenuSoundPlayer.h"
 #include "player/MpvController.h"
-#include "network/HdHomeRunDiscovery.h"
 #include "input/InputManager.h"
 #include "api/ControlApiServer.h"
 #ifdef Q_OS_MAC
@@ -192,7 +191,6 @@ int main(int argc, char *argv[]) {
     YouTubePlaylistBackend youtubePlaylistBackend(appRoot, dataRoot);
     MoonlightBackend    moonlightBackend(appRoot, dataRoot);
     UsenetBackend       usenetBackend(appRoot, dataRoot);
-    HdHomeRunDiscovery  hdhomerunDiscovery;
     MpvController       mpvController(appRoot, &appCore);
     InputManager        inputManager(dataRoot);
     systemTools.setGameBusyCheck([&retroBackend] { return retroBackend.isRunning(); });
@@ -274,7 +272,6 @@ int main(int argc, char *argv[]) {
 
     ctx->setContextProperty("appCore",       &appCore);
     ctx->setContextProperty("mpvController", &mpvController);
-    ctx->setContextProperty("hdhomerunDiscovery", &hdhomerunDiscovery);
     ctx->setContextProperty("inputManager",  &inputManager);
     ctx->setContextProperty("menuSoundPlayer", &menuSoundPlayer);
     // QtQuick.Effects is unavailable on the stock handheld's Qt 6.2 runtime.

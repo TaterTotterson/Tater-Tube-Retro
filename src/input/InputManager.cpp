@@ -41,6 +41,8 @@ constexpr Sint16 kAxisRelease = 12000;
 // Held-direction auto-repeat, tuned to feel like keyboard repeat in lists.
 constexpr int kRepeatDelayMs    = 400;
 constexpr int kRepeatIntervalMs = 100;
+constexpr int kPageRepeatDelayMs = 180;
+constexpr int kPageRepeatIntervalMs = 75;
 constexpr const char *kControllerMappingFile = "controller-map.json";
 constexpr const char *kGeneratedInputStart = "# --- Tater Tube controller mapper start ---";
 constexpr const char *kGeneratedInputEnd = "# --- Tater Tube controller mapper end ---";
@@ -147,8 +149,6 @@ InputManager::InputManager(const QString &dataRoot, QObject *parent)
     , m_dataRoot(dataRoot)
 {
     m_repeatDelayTimer.setSingleShot(true);
-    m_repeatDelayTimer.setInterval(kRepeatDelayMs);
-    m_repeatTimer.setInterval(kRepeatIntervalMs);
     connect(&m_pollTimer,        &QTimer::timeout, this, &InputManager::pollSdl);
     connect(&m_repeatDelayTimer, &QTimer::timeout, this, &InputManager::onRepeatDelayElapsed);
     connect(&m_repeatTimer,      &QTimer::timeout, this, &InputManager::onRepeatTick);
@@ -2091,11 +2091,13 @@ void InputManager::pressAction(Action a, const QString &device) {
 
     deliverPress(a, false);
 
-    if (isDirectional(a)) {
+    const bool page = a == Action::PageUp || a == Action::PageDown;
+    if (isDirectional(a) || page) {
         // Most recent direction wins the repeat slot.
         m_heldDirection = a;
         m_repeatTimer.stop();
-        m_repeatDelayTimer.start();
+        m_repeatTimer.setInterval(page ? kPageRepeatIntervalMs : kRepeatIntervalMs);
+        m_repeatDelayTimer.start(page ? kPageRepeatDelayMs : kRepeatDelayMs);
     }
 }
 
@@ -2124,8 +2126,8 @@ void InputManager::deliverPress(Action a, bool autoRepeat) {
         return;
     if (windowActive())
         postKey(qtKeyForAction(a), QEvent::KeyPress, autoRepeat);
-    else
-        emit mpvKeyRequested(mpvKeyForAction(a));
+    else if (const auto key = mpvKeyForAction(a); !key.isEmpty())
+        emit mpvKeyRequested(key);
 }
 
 void InputManager::onRepeatDelayElapsed() {

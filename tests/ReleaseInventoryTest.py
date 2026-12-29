@@ -29,6 +29,14 @@ class ReleaseInventoryTest(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         self.root, self.config = fixture.root, fixture.config
         self.artifacts = fixture.fixtures()
+        xbox = self.artifacts / 'xbox-original'
+        xbox.mkdir()
+        xbox_name = f'Tater-Tube-Retro-{self.config["tag"]}-xbox'
+        (xbox / (xbox_name + '.xbe')).write_bytes(b'XBEHtest-launcher')
+        (xbox / (xbox_name + '.zip')).write_bytes(b'test-install-archive')
+        xbox360 = self.artifacts / 'xbox360'
+        xbox360.mkdir()
+        (xbox360 / f'Tater-Tube-Retro-{self.config["tag"]}-xbox360.zip').write_bytes(b'test-xbox360-installer')
         self.reports = self.root / 'inventories'
         self.make_reports()
 
@@ -85,6 +93,35 @@ class ReleaseInventoryTest(unittest.TestCase):
         self.assertIn(f'/blob/{tag}/CHANGELOG.md', intro)
         self.assertIn(f'/blob/{tag}/README.md', intro)
         self.assertIn('Install-Tater-Tube.desktop', downloads)
+
+    def test_xbox_manifest_matches_the_uploaded_launcher(self):
+        output, files = self.collect()
+        name = f'Tater-Tube-Retro-{self.config["tag"]}-xbox'
+        manifest = json.loads((output / 'assets/xbox-update-manifest.json').read_text())
+        self.assertEqual(manifest, {
+            'target': 'xbox-original',
+            'app_version': self.config['version'],
+            'binary_sha256': files[name + '.xbe']['sha256'],
+            'binary_bytes': files[name + '.xbe']['bytes'],
+        })
+        self.assertIn(name + '.zip', (output / 'release-notes.md').read_text())
+
+    def test_missing_xbox_installer_blocks_publication(self):
+        (next((self.artifacts / 'xbox-original').glob('*.zip'))).unlink()
+        self.make_reports()
+        with self.assertRaisesRegex(ValueError, 'Xbox release assets'):
+            self.collect()
+
+    def test_xbox360_installer_is_listed_in_release_downloads(self):
+        output, files = self.collect()
+        name = f'Tater-Tube-Retro-{self.config["tag"]}-xbox360.zip'
+        self.assertIn(name, files)
+        self.assertIn(name, (output / 'release-notes.md').read_text())
+
+    def test_missing_xbox360_inventory_blocks_publication(self):
+        shutil.rmtree(self.reports / 'xbox360')
+        with self.assertRaisesRegex(ValueError, 'Incomplete release target inventory.*xbox360'):
+            self.collect()
 
     def test_missing_steam_or_wrong_architecture_blocks_publication(self):
         group = self.artifacts / 'steam-linux-x86_64'

@@ -544,10 +544,11 @@ FocusScope {
         id: tapes
         readonly property var tape: (mode === "libraries" ? libraries[libraryList.currentIndex] : albums[albumList.currentIndex]) || ({})
         frame: chrome
+        list: libraryList.visible ? libraryList : albumList
         active: libraryList.visible || albumList.visible
         section: "tape"; fraction: .4
         heading: mode === "libraries" ? "Library" : "Album"
-        picture: tape.poster || ""; delayed: true
+        picture: tape.poster || ""
         title: tape.title || ""
         summary: tape.artist || "Tater Tube Server"
     }
@@ -581,24 +582,23 @@ FocusScope {
             detail: !tapes.visible ? modelData.artist || "" : ""
         }
     }
-    MediaBanner {
-        id: tapeBanner
+    SectionPanel {
+        id: trackPreview
         frame: chrome; section: "tape"
-        visible: trackList.visible
+        list: trackList
+        active: trackList.visible
         readonly property var track: tracks[trackList.currentIndex] || ({})
         heading: "Track " + String(trackList.currentIndex+1).padStart(2,"0")
         title: track.title || currentAlbumTitle
         summary: track.artist || currentAlbumArtist
         picture: track.poster || (albums[currentAlbumIndex] || {}).poster || ""
-        fit: true
-        column: "Tracks"; status: "Length"
     }
     ListView {
         id: trackList
         visible: mode === "tracks"
         model: tapeRoot.tracks
-        x: chrome.inset; y: tapeBanner.y+tapeBanner.height
-        width: chrome.span; height: chrome.space-tapeBanner.height; clip: true
+        x: chrome.inset; y: chrome.bodyTop
+        width: trackPreview.listWidth; height: chrome.space; clip: true
         delegate: RetroRow {
             unit: chrome.unit; height: chrome.row
             number: String(index+1).padStart(2,"0")

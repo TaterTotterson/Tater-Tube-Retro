@@ -90,6 +90,24 @@ GameServer::GameServer(const QString &root) : dataRoot(root)
     directory = root + "/game-server/" + QString::fromLatin1(hash(base.toUtf8()));
 }
 
+QNetworkRequest GameServer::authenticatedRequest(const QString &route) const
+{
+    QNetworkRequest req{QUrl(base + route)};
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    req.setRawHeader("Authorization", "Bearer " + token);
+    return req;
+}
+
+void GameServer::reportPlayback(QNetworkAccessManager &manager, const QJsonObject &report) const
+{
+    if (!paired()) return;
+    auto req = authenticatedRequest("playback");
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    req.setAttribute(QNetworkRequest::AutoDeleteReplyOnFinishAttribute, true);
+    req.setTransferTimeout(6000);
+    manager.post(req, compact(report));
+}
+
 GameServer::Response GameServer::request(const QString &route, qint64 maxBytes, const QByteArray &body,
                                           const QByteArray &revision, QIODevice *stream,
                                           const RomCache::Cancelled &cancel,
@@ -98,9 +116,7 @@ GameServer::Response GameServer::request(const QString &route, qint64 maxBytes, 
     Response result;
     if (!paired() || (cancel && cancel())) return result;
     QNetworkAccessManager manager;
-    QNetworkRequest req{QUrl(base + route)};
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    req.setRawHeader("Authorization", "Bearer " + token);
+    auto req = authenticatedRequest(route);
     // Conditional refresh avoids transferring the entire library for every visit.
     if (route == "catalog" && QFileInfo(directory + "/catalog.json").isFile()) {
         const auto tag = read(directory + "/catalog.etag", 100);

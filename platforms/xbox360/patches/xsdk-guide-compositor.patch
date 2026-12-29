@@ -1,0 +1,68 @@
+--- a/include/xsdk/present.h
++++ b/include/xsdk/present.h
+@@ -1,6 +1,7 @@
+ #ifndef XSDK_PRESENT_H
+ #define XSDK_PRESENT_H
+ 
++#include <stdbool.h>
+ #include <stdint.h>
+ 
+ #include "xsdk/display.h"
+@@ -52,6 +53,11 @@
+ // through the kernel's swap, so while the Guide is open XAM draws it under the Guide in a surface of XAM's, which shows
+ // instead. XAM's drawing changes eDRAM: see XsdkGpuStats's system_draws.
+ void xsdk_present_end(void);
++// Optional diagnostic path: copy XAM's Guide surface into the title's front buffer
++// before the present fence. Returning false leaves the title's frame on screen.
++typedef bool (*XsdkGuideCompositor)(uint32_t source, uint32_t source_width, uint32_t source_height,
++    uint32_t source_pitch, uint32_t dest, uint32_t dest_width, uint32_t dest_height, void *context);
++void xsdk_present_set_guide_compositor(XsdkGuideCompositor compositor, void *context);
+ void xsdk_present_stats(XsdkPresentStats *stats);
+ // Waits for the queued frames to show, stops flipping, closes the display and frees the buffers.
+ void xsdk_present_close(void);
+--- a/src/present.c
++++ b/src/present.c
+@@ -79,6 +79,9 @@
+ } Present;
+ 
+ static Present present;
++static XsdkGuideCompositor guide_compositor;
++static void *guide_compositor_context;
++static bool guide_compositor_failed_logged;
+ 
+ // What D3D tells XAM about the title's display, 64 bytes, which XAM draws the frame under the Guide by: the front
+ // buffer's size and the output's, then the scaler between them, the front buffer's corners, the output's size and the
+@@ -278,7 +281,18 @@
+ 	*shown = (Shown){ .address = present.addresses[index], .size = present.own_size };
+ 	GpuSurface system;
+ 	if (xsdk_gpu_swap(present.buffers[index], present.width, present.height, &system)) {
+-		if (present.sized) {
++		if (guide_compositor) {
++			const bool copied = guide_compositor(system.address, system.width, system.height, system.pitch,
++				present.addresses[index] + present.frame_offset_bytes, present.width, present.height,
++				guide_compositor_context);
++			if (!copied && !guide_compositor_failed_logged) {
++				guide_compositor_failed_logged = true;
++				xsdk_log_write("present: Guide compositor declined %ux%u pitch=%u addr=%08X",
++					(unsigned)system.width, (unsigned)system.height, (unsigned)system.pitch,
++					(unsigned)system.address);
++			}
++			present.system_frames = present.system_frames + 1;
++		} else if (present.sized) {
+ 			shown->address = system.address;
+ 			shown->system = true;
+ 			(void)xsdk_display_plan(system.width, system.height, system.pitch, &shown->size);
+@@ -293,6 +307,13 @@
+ 	// Publish the fence before the count the callback reads.
+ 	__asm__ volatile("lwsync" ::: "memory");
+ 	present.queued = frame + 1;
++}
++
++void xsdk_present_set_guide_compositor(XsdkGuideCompositor compositor, void *context)
++{
++	guide_compositor = compositor;
++	guide_compositor_context = context;
++	guide_compositor_failed_logged = false;
+ }
+ 
+ void xsdk_present_stats(XsdkPresentStats *stats)

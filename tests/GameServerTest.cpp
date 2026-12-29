@@ -548,6 +548,8 @@ Item {
         QVERIFY(page->property("focusedGame").value<QJSValue>().property("favorite").toBool());
         emit backend.gamesLoaded({QVariantMap{{"id","cover-test"},{"title","Box art"},
                                               {"system","nes"},{"art","original"},{"pixelArt","pixel"}}});
+        QTRY_VERIFY_WITH_TIMEOUT(!games->property("moving").toBool(), 1500);
+        QTest::qWait(450); // Artwork is requested after scrolling settles.
         // Ignore obsolete artwork fields and late responses from older servers.
         emit backend.artworkReady("pixel","obsolete");
         QVERIFY(page->property("cover").toString().isEmpty());
@@ -644,11 +646,13 @@ void GameServerTest::pairedPlayers() {
         const auto bin = runtime.filePath("vendor/retroarch/bin");
         const auto log = runtime.filePath("launch.log");
         const auto probe = ("#!/bin/sh\nprintf '%s\\n' \"$@\" >> '" + log + "'\n").toUtf8();
-        save(bin + "/retroarch",probe);
+        const auto complete = runtime.filePath("complete");
+        const auto waitForComplete = ("while [ ! -f '" + complete + "' ]; do sleep 0.1; done\n").toUtf8();
+        save(bin + "/retroarch", probe + waitForComplete);
         const auto original = a.filePath("ports/fixture/user/save.dat");
         save(original, "local-only");
         save(runtime.filePath("vendor/ports/fixture-engine"), probe +
-            "printf server-save > \"$TATER_TUBE_PORT_USER_ROOT/save.dat\"\n");
+            "printf server-save > \"$TATER_TUBE_PORT_USER_ROOT/save.dat\"\n" + waitForComplete);
         for (auto path : {bin + "/retroarch", runtime.filePath("vendor/ports/fixture-engine")})
             QVERIFY(QFile::setPermissions(path,QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner));
         save(runtime.filePath("vendor/retroarch/cores/nestopia_libretro.so"),"fixture");
@@ -668,6 +672,17 @@ void GameServerTest::pairedPlayers() {
         QSignalSpy failed(&backend,&RetroBackend::errorOccurred);
         QSignalSpy finished(&backend,&RetroBackend::gameFinished);
         QSignalSpy loaded(&backend,&RetroBackend::gamesLoaded);
+        QNetworkAccessManager playback;
+        const QNetworkRequest playbackRequest(QUrl(qEnvironmentVariable("TATER_GAME_FIXTURE")
+                                                  + "/api/game-library/now-playing"));
+        const auto activeGames = [&]() -> QJsonArray {
+            auto *reply = playback.get(playbackRequest);
+            QSignalSpy done(reply, &QNetworkReply::finished);
+            const auto ready = reply->isFinished() || done.wait(2000);
+            const auto result = ready ? reply->readAll() : QByteArray{};
+            reply->deleteLater();
+            return QJsonDocument::fromJson(result).object().value("data").toArray();
+        };
         const QVariantMap unsupported{{"id", "not-on-this-device"}};
         const QVariantMap supported{{"id", id}, {"reason", "More adventures like River Walk."}};
         backend.setCoreGamePicks(QVariantList{unsupported, supported, supported});
@@ -694,9 +709,19 @@ void GameServerTest::pairedPlayers() {
             backend.load_games(system);
             const auto games = loaded.last().first().toList();
             QCOMPARE(games.size(),1);
+            QFile::remove(complete);
             backend.launch_game(system,games.first().toMap().value("path").toString());
+            QTRY_VERIFY_WITH_TIMEOUT(activeGames().size() == 1 || !failed.isEmpty(), 8000);
+            if (!failed.isEmpty()) QFAIL(qPrintable(failed.first().first().toString()));
+            const auto active = activeGames().first().toObject();
+            QCOMPARE(active.value("player_id").toString(), "one");
+            QCOMPARE(active.value("system").toString(), system);
+            QCOMPARE(active.value("title").toString(), QString(system) == "ports" ? "Native fixture" : "Fixture");
+            QCOMPARE(active.value("artwork_id").toString(), id);
+            save(complete, "done");
             QTRY_VERIFY_WITH_TIMEOUT(!finished.isEmpty() || !failed.isEmpty(),8000);
             if (!failed.isEmpty()) QFAIL(qPrintable(failed.first().first().toString()));
+            QTRY_VERIFY(activeGames().isEmpty());
             finished.clear();
         }
         QVERIFY(read(log).contains("Fixture.nes"));

@@ -8,6 +8,7 @@ Item {
     property bool decorative: false
     readonly property bool illustrated: active && decorative && !ready
     property url picture
+    property int selection: -1
     property bool fit: true
     property bool delayed: false
     readonly property bool picks: section === "picks"
@@ -45,7 +46,7 @@ Item {
     Rectangle { anchors.fill: parent; color: root.surfaceColor; visible: art.ready && art.fit }
     Timer {
         id: settle
-        interval: 180
+        interval: 400
         onTriggered: cover.source = art.picture
     }
     function loadPicture() {
@@ -57,6 +58,7 @@ Item {
     }
     Component.onCompleted: loadPicture()
     onPictureChanged: loadPicture()
+    onSelectionChanged: loadPicture()
     onActiveChanged: loadPicture()
     Image {
         id: cover

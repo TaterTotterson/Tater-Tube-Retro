@@ -1,0 +1,41 @@
+--- a/src/gpu.c
++++ b/src/gpu.c
+@@ -614,6 +614,8 @@
+ bool xsdk_gpu_swap(volatile const uint32_t *front_buffer, uint32_t width, uint32_t height, GpuSurface *shown)
+ {
+ 	assert(!recording && !direct);
++	static uint32_t guide_trace_count;
++	static bool guide_trace_idle_logged;
+ 	// XAM samples the frame through this: a front buffer holds what B8G8R8A8 textures are resolved as
+ 	// (src/gpu_resolve.c).
+ 	XsdkTexture front;
+@@ -625,6 +627,17 @@
+ 	uint32_t system[SYSTEM_BUFFER_DWORDS];
+ 	uint32_t value = 0;
+ 	VdGetSystemCommandBuffer(system, &value);
++	if (system[SYSTEM_COMMANDS] && guide_trace_count < 4) {
++		DISPLAY_INFO info;
++		VdGetCurrentDisplayInformation(&info);
++		xsdk_log_write("guide trace pre %u: xam=%08X kernel=%ux%u system=%08X/%08X flags=%08X/%08X",
++			(unsigned)guide_trace_count, VdGlobalXamDevice ? (unsigned)*VdGlobalXamDevice : 0,
++			(unsigned)info.front_buffer_width, (unsigned)info.front_buffer_height,
++			(unsigned)system[0], (unsigned)system[1], (unsigned)system[2], (unsigned)system[7]);
++	} else if (!system[SYSTEM_COMMANDS] && !guide_trace_idle_logged) {
++		guide_trace_idle_logged = true;
++		xsdk_log_write("guide trace: first idle swap");
++	}
+ 	// The frame's packets run first. The swap goes in the ring itself, where D3D gives VdSwap its room
+ 	// (xboxkrnl_video.cc:353), so XAM's commands run from the ring rather than from inside a segment.
+ 	close_window();
+@@ -638,6 +651,11 @@
+ 	uint32_t shown_height = height;
+ 	VdSwap(space, front.fetch, &writeback[SYSTEM_FENCE_OFFSET / 4], system, value, &address, &format, &color_space,
+ 		&shown_width, &shown_height);
++	if (system[SYSTEM_COMMANDS] && guide_trace_count < 4) {
++		xsdk_log_write("guide trace post %u: surface=%08X %ux%u format=%u color=%u fence=%08X",
++			(unsigned)guide_trace_count++, (unsigned)address, (unsigned)shown_width, (unsigned)shown_height,
++			(unsigned)format, (unsigned)color_space, (unsigned)value);
++	}
+ 	ring_stats.swaps++;
+ 	ring_stats.swap_fence = value;
+ 	if (!system[SYSTEM_COMMANDS] || !system[SYSTEM_COMMAND_DWORDS])

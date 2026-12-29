@@ -282,19 +282,20 @@ FocusScope {
         title: moduleRoot.moduleName
         subtitle: [libraryName,listTitle].filter(Boolean).join(" / ")
         action: letterNavActive ? "Jump" : "Open"
-        extraButton: "Right"
-        extraAction: !letterNavActive && letterList.visible ? "A-Z" : ""
+        xAction: !letterNavActive && letterList.visible ? "A-Z" : ""
     }
     SectionPanel {
         id: preview
         frame: chrome; section: "vod"; fraction: .39
+        list: itemList
         active: items.length > 0 && !errorMessage && !isLoading
         readonly property var entry: items[itemList.currentIndex] || ({})
         heading: entry.type || libraryName || "On demand"
         title: entry.title || ""
         summary: [entry.year, entry.editionTitle, entry.summary].filter(Boolean).join(" • ")
         summaryLines: 5
-        picture: entry.poster || ""; delayed: true
+        picture: entry.poster || entry.backdrop || ""
+        fit: !!entry.poster
         progress: entry.duration ? (entry.viewOffset || 0)/entry.duration : -1
     }
 
@@ -344,13 +345,15 @@ FocusScope {
             if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
                 itemListRoot.goBack()
                 event.accepted = true
-            } else if (event.key === Qt.Key_Right && showLetterNav && letterIndex.length > 0) {
+            } else if (event.key === Qt.Key_X && showLetterNav && letterIndex.length > 0) {
                 var curLetter = sortKey((items[itemList.currentIndex] && items[itemList.currentIndex].title) || "")
                 for (var i = 0; i < letterIndex.length; i++) {
                     if (letterIndex[i].letter === curLetter) { letterList.currentIndex = i; break }
                 }
                 letterNavActive = true
                 letterList.forceActiveFocus()
+                event.accepted = true
+            } else if (ListNavigation.page(itemList, ListNavigation.direction(event.key), chrome.row)) {
                 event.accepted = true
             }
         }
@@ -383,20 +386,14 @@ FocusScope {
         clip: true
         focus: false
 
-        Keys.onUpPressed: {
-            if (currentIndex > 0) {
-                currentIndex--
-                itemList.currentIndex = letterIndex[currentIndex].firstIndex
-                itemList.positionViewAtIndex(itemList.currentIndex, ListView.Beginning)
-            }
+        onCurrentIndexChanged: {
+            if (!letterNavActive || !letterIndex[currentIndex])
+                return
+            itemList.currentIndex = letterIndex[currentIndex].firstIndex
+            itemList.positionViewAtIndex(itemList.currentIndex, ListView.Beginning)
         }
-        Keys.onDownPressed: {
-            if (currentIndex < count - 1) {
-                currentIndex++
-                itemList.currentIndex = letterIndex[currentIndex].firstIndex
-                itemList.positionViewAtIndex(itemList.currentIndex, ListView.Beginning)
-            }
-        }
+        Keys.onUpPressed: if (currentIndex > 0) currentIndex--
+        Keys.onDownPressed: if (currentIndex < count - 1) currentIndex++
         Keys.onReturnPressed: {
             letterNavActive = false
             itemList.forceActiveFocus()
@@ -406,7 +403,9 @@ FocusScope {
             itemList.forceActiveFocus()
         }
         Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
+            if (ListNavigation.page(letterList, ListNavigation.direction(event.key), chrome.row)) {
+                event.accepted = true
+            } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
                 letterNavActive = false
                 itemList.forceActiveFocus()
                 event.accepted = true

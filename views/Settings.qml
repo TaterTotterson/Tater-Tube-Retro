@@ -25,10 +25,8 @@ FocusScope {
     property string updateDetail: ""
     property real updatePercent: -1
     property var updateOptions: []
-    property var sshInfo: ({})
     property var bluetoothInfo: ({})
     property var bluetoothDevices: []
-    property var argonFanInfo: ({})
     property bool bluetoothScanning: false
     property bool bluetoothBusy: false
     property int bluetoothPendingIndex: -1
@@ -38,6 +36,11 @@ FocusScope {
     property string activeSection: ""
     property int mainSettingsIndex: 0
     property var sectionSettingsIndexes: ({})
+
+    onActiveSectionChanged: {
+        if (activeSection === "system" && !appCore.handheldBuild && !appCore.steamBuild)
+            appCore.refreshSystemControls()
+    }
 
     function hourOptions() {
         var opts = []
@@ -245,23 +248,16 @@ FocusScope {
         })
 
         if (!appCore.handheldBuild && !appCore.steamBuild) {
-            var ssh = settingsRoot.refreshSshInfo()
-            items.push({
+            items.push(Object.assign({
                 type: "ssh_toggle",
-                label: "SSH Access",
-                value: settingsRoot.sshRowValue(ssh),
-                available: !!ssh.available,
-                enabled: !!ssh.enabled
-            })
+                label: "SSH Access"
+            }, sshRowState(appCore.sshInfo)))
 
-            var fan = settingsRoot.refreshArgonFanInfo()
-            items.push({
+            items.push(Object.assign({
                 type: "argon_fan",
                 label: "Argon Fan",
-                value: settingsRoot.argonFanRowValue(fan),
-                available: !!fan.available,
                 options: ["AUTO","OFF","25%","50%","75%","100%"]
-            })
+            }, argonFanRowState(appCore.argonFanInfo)))
         }
         if (appCore.handheldBuild)
             items.push({ type: "action", action: "device_settings",
@@ -389,24 +385,14 @@ FocusScope {
         })
     }
 
-    function sshRowValue(info) {
-        if (!info || !info.available) return "N/A"
-        return info.enabled ? "On" : "Off"
+    function sshRowState(info) {
+        return { value: info.busy ? "..." : !info.available ? "N/A" : info.enabled ? "On" : "Off",
+                 available: !info.busy && !!info.available, enabled: !!info.enabled }
     }
 
-    function refreshSshInfo() {
-        sshInfo = appCore.getSshInfo()
-        return sshInfo
-    }
-
-    function argonFanRowValue(info) {
-        if (!info || !info.available) return "N/A"
-        return info.display || "Auto"
-    }
-
-    function refreshArgonFanInfo() {
-        argonFanInfo = appCore.getArgonFanInfo()
-        return argonFanInfo
+    function argonFanRowState(info) {
+        return { value: info.busy ? "..." : !info.available ? "N/A" : info.display || "Auto",
+                 available: !info.busy && !!info.available }
     }
 
     function bluetoothRowValue(info) {
@@ -489,6 +475,18 @@ FocusScope {
         settingsList.currentIndex = savedIndex
     }
 
+    function updateSystemControlRow(type, values) {
+        if (activeSection !== "system") return
+        var rowIndex = settingsItems.findIndex(function(row) { return row.type === type })
+        if (rowIndex >= 0)
+            replaceSettingsRow(rowIndex, values)
+    }
+
+    function refreshSystemValues() {
+        if (settingsMode === "section" && activeSection === "system")
+            buildSectionModel("system", settingsList.currentIndex)
+    }
+
     function buildBluetoothScanModel(message, preferredIndex) {
         settingsMode = "bluetooth_scan"
         activeSection = "bluetooth"
@@ -545,16 +543,8 @@ FocusScope {
 
     function setSshEnabled(rowIndex, enabled) {
         var row = settingsItems[rowIndex]
-        if (!row || !row.available) return
-
-        replaceSettingsRow(rowIndex, { value: "..." })
-        var result = appCore.setSshEnabled(enabled)
-        sshInfo = result
-        replaceSettingsRow(rowIndex, {
-            value: settingsRoot.sshRowValue(result),
-            available: !!result.available,
-            enabled: !!result.enabled
-        })
+        if (row && row.available)
+            appCore.setSshEnabled(enabled)
     }
 
     function setBluetoothEnabled(rowIndex, enabled) {
@@ -569,19 +559,6 @@ FocusScope {
             available: !!result.available,
             enabled: !!result.enabled,
             powered: !!result.powered
-        })
-    }
-
-    function setArgonFanMode(rowIndex, mode) {
-        var row = settingsItems[rowIndex]
-        if (!row || !row.available) return
-
-        replaceSettingsRow(rowIndex, { value: "..." })
-        var result = appCore.setArgonFanMode(mode)
-        argonFanInfo = result
-        replaceSettingsRow(rowIndex, {
-            value: settingsRoot.argonFanRowValue(result),
-            available: !!result.available
         })
     }
 
@@ -679,12 +656,17 @@ FocusScope {
 
     function setListSingleValue(rowIndex, row, newVal) {
         if (row.type === "clock_part") {
-            setClockPartValue(rowIndex, row, newVal)
+            setClockPartValue(row, newVal)
             return
         }
 
         if (row.type === "argon_fan") {
-            setArgonFanMode(rowIndex, newVal)
+            if (row.available) appCore.setArgonFanMode(newVal)
+            return
+        }
+
+        if (row.moduleId === "" && row.key === "sleep_timer_mode") {
+            root.setSleepTimerMode(newVal)
             return
         }
 
@@ -693,10 +675,7 @@ FocusScope {
         var savedIndex = rowIndex
         settingsItems = updated
         settingsList.currentIndex = savedIndex
-        if (row.moduleId === "" && row.key === "sleep_timer_mode")
-            root.setSleepTimerMode(newVal)
-        else
-            appCore.save_setting(row.moduleId, row.key, newVal)
+        appCore.save_setting(row.moduleId, row.key, newVal)
 
         if (row.moduleId === "" && row.key === "color_scheme") {
             buildSectionModel("appearance", rowIndex)
@@ -718,15 +697,12 @@ FocusScope {
         }
     }
 
-    function setClockPartValue(rowIndex, row, newVal) {
+    function setClockPartValue(row, newVal) {
         var parts = root.vcrClockParts()
         var hour = row.part === "hour" ? parseInt(newVal) : parts.hour
         var minute = row.part === "minute" ? parseInt(newVal) : parts.minute
         var period = row.part === "period" ? newVal : parts.period
         root.setVcrClock(hour, minute, period)
-        buildSectionModel("system", rowIndex)
-        settingsList.currentIndex = rowIndex
-        settingsList.positionViewAtIndex(settingsList.currentIndex, ListView.Contain)
     }
 
     function firstSelectableAfter(idx) {
@@ -741,6 +717,18 @@ FocusScope {
             if (isSelectableRow(settingsItems[i])) return i
         }
         return settingsList.currentIndex
+    }
+
+    function pageSettings(direction) {
+        if (!ListNavigation.page(settingsList, direction, chrome.row))
+            return
+        const index = settingsList.currentIndex
+        if (isSelectableRow(settingsItems[index]))
+            return
+        const next = direction > 0 ? firstSelectableAfter(index) : firstSelectableBefore(index)
+        const other = direction > 0 ? firstSelectableBefore(index) : firstSelectableAfter(index)
+        settingsList.currentIndex = next === index ? other : next
+        settingsList.positionViewAtIndex(settingsList.currentIndex, ListView.Contain)
     }
 
     function beginUpdateCheck() {
@@ -825,10 +813,19 @@ FocusScope {
         function onBluetoothActionFinished(action, result) {
             settingsRoot.finishBluetoothAction(action, result)
         }
+        function onSshInfoChanged() {
+            settingsRoot.updateSystemControlRow("ssh_toggle", settingsRoot.sshRowState(appCore.sshInfo))
+        }
+        function onArgonFanInfoChanged() {
+            settingsRoot.updateSystemControlRow("argon_fan", settingsRoot.argonFanRowState(appCore.argonFanInfo))
+        }
         function onAppSettingChanged(key, value) {
             if (updateOverlayVisible || bluetoothScanning || bluetoothBusy)
                 return
-            if (settingsMode === "section")
+            if (activeSection === "system") {
+                if (key === "sleep_timer_mode" || key === "vcr_clock_minutes" || key === "vcr_clock_set_at_ms")
+                    Qt.callLater(settingsRoot.refreshSystemValues)
+            } else if (settingsMode === "section")
                 buildSectionModel(activeSection, settingsList.currentIndex)
             else if (settingsMode === "main")
                 buildMainMenu(settingsList.currentIndex)
@@ -886,7 +883,7 @@ FocusScope {
                 settingsRoot.setSshEnabled(currentIndex, false)
             } else if (row && row.type === "bluetooth_toggle") {
                 settingsRoot.setBluetoothEnabled(currentIndex, false)
-            }
+            } else settingsRoot.pageSettings(-1)
         }
 
         Keys.onRightPressed: {
@@ -906,7 +903,7 @@ FocusScope {
                 settingsRoot.setSshEnabled(currentIndex, true)
             } else if (row && row.type === "bluetooth_toggle") {
                 settingsRoot.setBluetoothEnabled(currentIndex, true)
-            }
+            } else settingsRoot.pageSettings(1)
         }
 
         Keys.onReturnPressed: {
@@ -958,7 +955,10 @@ FocusScope {
         }
 
         Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
+            if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
+                settingsRoot.pageSettings(ListNavigation.direction(event.key))
+                event.accepted = true
+            } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
                 if (bluetoothScanning || bluetoothBusy) {
                     event.accepted = true
                     return

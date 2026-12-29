@@ -771,6 +771,16 @@ QString AppCore::taterServerApiUrl(const QString &path) const {
     return serverUrl + QStringLiteral("/api/") + path;
 }
 
+QVariantMap AppCore::over_the_air_server() const {
+    const QString token = taterServerToken();
+    const QString lineup = taterServerApiUrl(QStringLiteral("tater/ota/lineup"));
+    if (token.isEmpty() || lineup.isEmpty())
+        return {};
+    return {{QStringLiteral("lineup"), lineup},
+            {QStringLiteral("stream"), taterServerApiUrl(QStringLiteral("tater/ota/stream"))},
+            {QStringLiteral("token"), token}};
+}
+
 void AppCore::scheduleTaterRecommendationsRetry() {
     if (m_taterRecommendationsRetryTimer &&
         !m_taterRecommendationsRetryTimer->isActive()) {
@@ -1489,51 +1499,56 @@ bool AppCore::save_tater_pairing(const QString &url, const QString &token) {
 }
 
 bool AppCore::save_setting(const QString &moduleId, const QString &key, const QVariant &value) {
+    return saveSettings(moduleId, {{key, value}});
+}
+
+bool AppCore::save_app_settings(const QVariantMap &values) {
+    return saveSettings({}, values);
+}
+
+bool AppCore::saveSettings(const QString &moduleId, const QVariantMap &values) {
     QJsonObject config = loadConfig();
+    const bool appSetting = moduleId.isEmpty();
+    QJsonObject modules = config["modules"].toObject();
+    QJsonObject target = appSetting ? config["app"].toObject() : modules[moduleId].toObject();
 
-    // Navigate to the target section
-    auto getTarget = [&]() -> QJsonObject {
-        if (moduleId.isEmpty())
-            return config["app"].toObject();
-        return config["modules"].toObject()[moduleId].toObject();
-    };
-    auto setTarget = [&](const QJsonObject &target) {
-        if (moduleId.isEmpty()) {
-            config["app"] = target;
+    for (auto setting = values.cbegin(); setting != values.cend(); ++setting) {
+        // Handle dot-notation: "libraries.somekey" -> target["libraries"]["somekey"]
+        const auto parts = setting.key().split('.', Qt::KeepEmptyParts);
+        if (parts.size() == 2) {
+            QJsonObject sub = target[parts[0]].toObject();
+            sub[parts[1]] = jsonValueFromVariant(setting.value());
+            target[parts[0]] = sub;
         } else {
-            QJsonObject modules = config["modules"].toObject();
-            modules[moduleId] = target;
-            config["modules"] = modules;
+            target[setting.key()] = jsonValueFromVariant(setting.value());
         }
-    };
-
-    QJsonObject target = getTarget();
-
-    // Handle dot-notation: "libraries.somekey" -> target["libraries"]["somekey"]
-    QStringList parts = key.split('.', Qt::KeepEmptyParts);
-    if (parts.size() == 2) {
-        QJsonObject sub = target[parts[0]].toObject();
-        sub[parts[1]] = jsonValueFromVariant(value);
-        target[parts[0]] = sub;
-    } else {
-        target[key] = jsonValueFromVariant(value);
     }
 
-    setTarget(target);
+    if (appSetting) {
+        config["app"] = target;
+    } else {
+        modules[moduleId] = target;
+        config["modules"] = modules;
+    }
+
     if (!saveConfig(config)) {
         emit moduleErrorOccurred(moduleId, QStringLiteral("COULD NOT SAVE SETTINGS"));
         return false;
     }
 
-    qDebug("[AppCore] Setting saved: %s.%s = %s",
-           qPrintable(moduleId.isEmpty() ? "app" : moduleId),
-           qPrintable(key), (key.contains("token", Qt::CaseInsensitive) ||
-                             key.contains("password", Qt::CaseInsensitive))
-                            ? "[hidden]" : qPrintable(settingDebugValue(value)));
+    for (auto setting = values.cbegin(); setting != values.cend(); ++setting) {
+        const auto &key = setting.key();
+        const auto &value = setting.value();
+        qDebug("[AppCore] Setting saved: %s.%s = %s",
+               qPrintable(appSetting ? "app" : moduleId),
+               qPrintable(key), (key.contains("token", Qt::CaseInsensitive) ||
+                                 key.contains("password", Qt::CaseInsensitive))
+                                ? "[hidden]" : qPrintable(settingDebugValue(value)));
 
-    if (moduleId.isEmpty())
-        emit appSettingChanged(key, value.toString());
-    else {
+        if (appSetting) {
+            emit appSettingChanged(key, value.toString());
+            continue;
+        }
         emit moduleSettingChanged(moduleId, key, value);
         if (moduleId == QStringLiteral("com.240mp.usenet") &&
             (key == QStringLiteral("tater_server_url") ||
@@ -1958,12 +1973,41 @@ void AppCore::installUpdate() {
     emit updateInstallFinished(result);
 }
 
-QVariantMap AppCore::getSshInfo() const {
-    return runSshControl(QStringLiteral("status"));
+void AppCore::runSystemControl(QVariantMap &info, void (AppCore::*infoChanged)(),
+                              std::function<QVariantMap()> operation) {
+    if (info.value("busy").toBool()) return;
+
+    info["busy"] = true;
+    emit (this->*infoChanged)();
+
+    auto *watcher = new QFutureWatcher<QVariantMap>(this);
+    connect(watcher, &QFutureWatcher<QVariantMap>::finished, this, [this, watcher, &info, infoChanged] {
+        info = watcher->result();
+        watcher->deleteLater();
+        emit (this->*infoChanged)();
+    });
+    watcher->setFuture(QtConcurrent::run(std::move(operation)));
 }
 
-QVariantMap AppCore::setSshEnabled(bool enabled) {
-    return runSshControl(enabled ? QStringLiteral("enable") : QStringLiteral("disable"));
+void AppCore::refreshSystemControls() {
+    runSystemControl(m_sshInfo, &AppCore::sshInfoChanged, [] {
+        return runSshControl(QStringLiteral("status"));
+    });
+    runSystemControl(m_argonFanInfo, &AppCore::argonFanInfoChanged, [] {
+        return runArgonFanControl({QStringLiteral("status")});
+    });
+}
+
+void AppCore::setSshEnabled(bool enabled) {
+    runSystemControl(m_sshInfo, &AppCore::sshInfoChanged, [enabled] {
+        return runSshControl(enabled ? QStringLiteral("enable") : QStringLiteral("disable"));
+    });
+}
+
+void AppCore::setArgonFanMode(const QString &mode) {
+    runSystemControl(m_argonFanInfo, &AppCore::argonFanInfoChanged, [mode] {
+        return runArgonFanControl({QStringLiteral("set"), normalizeArgonFanMode(mode)});
+    });
 }
 
 QVariantMap AppCore::getBluetoothInfo() const {
@@ -2039,14 +2083,6 @@ void AppCore::forgetBluetoothDeviceAsync(const QString &address) {
     watcher->setFuture(QtConcurrent::run([cleanAddress]() {
         return runBluetoothControl({QStringLiteral("forget"), cleanAddress}, 15000);
     }));
-}
-
-QVariantMap AppCore::getArgonFanInfo() const {
-    return runArgonFanControl({QStringLiteral("status")});
-}
-
-QVariantMap AppCore::setArgonFanMode(const QString &mode) {
-    return runArgonFanControl({QStringLiteral("set"), normalizeArgonFanMode(mode)});
 }
 
 QVariant AppCore::get_installed_modules() {

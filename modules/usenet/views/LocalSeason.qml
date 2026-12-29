@@ -147,20 +147,6 @@ FocusScope {
             episodeList.currentIndex++;
         }
     }
-    Keys.onLeftPressed: {
-        if (focusRow === 1 && episodeList.count > 0) {
-            var rows = Math.max(1, Math.floor(episodeList.height / chrome.row) - 1);
-            episodeList.currentIndex = Math.max(0, episodeList.currentIndex - rows);
-            episodeList.positionViewAtIndex(episodeList.currentIndex, ListView.Contain);
-        }
-    }
-    Keys.onRightPressed: {
-        if (focusRow === 1 && episodeList.count > 0) {
-            var rows = Math.max(1, Math.floor(episodeList.height / chrome.row) - 1);
-            episodeList.currentIndex = Math.min(episodeList.count - 1, episodeList.currentIndex + rows);
-            episodeList.positionViewAtIndex(episodeList.currentIndex, ListView.Contain);
-        }
-    }
     Keys.onEnterPressed: focusRow === 0 ? playBestEpisode() : playEpisode(episodes[episodeList.currentIndex])
     Keys.onReturnPressed: {
         if (focusRow === 0) {
@@ -170,7 +156,10 @@ FocusScope {
         }
     }
     Keys.onPressed: function (event) {
-        if (event.key === Qt.Key_X && chrome.xAction) {
+        if (ListNavigation.page(episodeList, ListNavigation.direction(event.key), chrome.row)) {
+            focusRow = 1
+            event.accepted = true
+        } else if (event.key === Qt.Key_X && chrome.xAction) {
             if (hasResume(highlighted))
                 playEpisode(Object.assign({},highlighted,{viewOffset:0,viewOffsetSeconds:0}))
             else playBestEpisode();
@@ -197,31 +186,38 @@ FocusScope {
     readonly property var highlighted: (focusRow === 0 ? suggested : episodes[episodeList.currentIndex]) || ({})
     RetroFrame {
         id: chrome
-        title: "Episodes"
-        subtitle: libraryName
+        title: showTitle || item.title || "Episodes"
+        subtitle: [libraryName, item.title].filter(Boolean).join(" / ")
         action: highlighted.type === "localFolder" ? "Open" : hasResume(highlighted) ? "Resume" : "Play"
         xAction: hasResume(highlighted) ? "Restart"
                  : focusRow && suggested && highlighted.streamUrl !== suggested.streamUrl
                    ? (hasResume(suggested) ? "Resume" : "Play first") : ""
         notice: isLoading ? "Loading..." : errorText
     }
-    MediaBanner {
-        id: banner
+    SectionPanel {
+        id: preview
         frame: chrome
+        list: episodeList
+        active: !isLoading
         heading: item.title || "Season"
-        title: showTitle || item.seriesTitle || ""
-        summary: episodes.length + (episodes.length === 1 ? " episode" : " episodes")
-        selected: focusRow === 0
-        action: suggested ? (hasResume(suggested) ? "Resume " : "Play ") + episodeLabel(suggested) : "Open"
+        title: highlighted.title || showTitle
+        summary: highlighted.overview || highlighted.description || ""
         picture: highlighted.episodeStill || item.backdrop || highlighted.backdrop
                  || item.seasonPoster || item.poster || item.seriesPoster || ""
         fit: !(highlighted.episodeStill || item.backdrop || highlighted.backdrop)
-        column: "Episode title"; status: "Status"
+    }
+    RetroRow {
+        id: quickPlay
+        x: chrome.inset; y: chrome.bodyTop
+        unit: chrome.unit; height: chrome.row; width: preview.listWidth
+        selected: focusRow === 0; arrow: true; symbol: "play"
+        label: suggested ? episodeLabel(suggested) : "Episodes"
+        detail: suggested && hasResume(suggested) ? "Resume" : suggested ? "Play first" : "Open"
     }
     ListView {
         id: episodeList
-        x: chrome.inset; y: banner.y+banner.height
-        width: chrome.span; height: chrome.space-banner.height
+        x: chrome.inset; y: quickPlay.y+quickPlay.height
+        width: preview.listWidth; height: chrome.space-quickPlay.height
         model: episodes; clip: true
         delegate: ProgramRow {
             unit: chrome.unit; height: chrome.row

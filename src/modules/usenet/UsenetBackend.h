@@ -19,7 +19,8 @@ public:
     Q_INVOKABLE QVariantMap get_setup_status();
     Q_INVOKABLE void cancel_pairing();
     Q_INVOKABLE void pair_server(const QString &serverUrl, const QString &pin);
-    Q_INVOKABLE void load_categories();
+    Q_INVOKABLE void load_categories(bool localOnly);
+    Q_INVOKABLE void cancel_category_load();
     Q_INVOKABLE void load_tater_bumper_settings();
     Q_INVOKABLE bool tater_bumper_enabled(const QString &key, bool fallback = true) const;
     Q_INVOKABLE void load_items(const QString &categoryId, const QString &categoryTitle);
@@ -105,6 +106,7 @@ private:
     QString m_dataRoot;
     QNetworkAccessManager m_network;
     QNetworkReply *m_pairingReply = nullptr;
+    QNetworkReply *m_categoriesReply = nullptr;
     QNetworkReply *m_lineupReply = nullptr;
     QVariantMap m_taterBumperSettings;
 };

@@ -1,0 +1,20 @@
+--- a/src/present.c
++++ b/src/present.c
+@@ -268,10 +268,15 @@ void xsdk_present_end(void)
+ 	Shown *const shown = &present.shown[frame % QUEUE_SLOTS];
+ 	*shown = (Shown){ .address = present.addresses[index], .size = present.own_size };
+ 	GpuSurface system;
+ 	if (xsdk_gpu_swap(present.buffers[index], present.width, present.height, &system)) {
+ 		if (present.sized) {
+-			shown->address = system.address;
+ 			shown->system = true;
+-			(void)xsdk_display_plan(system.width, system.height, system.pitch, &shown->size);
++			// Diagnostic: apply the Guide's scaler while showing the title's own, sufficiently large buffer.
++			(void)xsdk_display_plan(system.width, system.height, present.own_size.pitch, &shown->size);
++			static bool guide_scaler_logged;
++			if (!guide_scaler_logged) {
++				guide_scaler_logged = true;
++				xsdk_log_write("present: diagnostic Guide scaler on title buffer");
++			}
+ 			present.system_frames = present.system_frames + 1;
+ 		} else if (!present.unshown_logged) {

@@ -57,12 +57,12 @@ FocusScope {
     property string cover: ""
     onFocusedGameChanged: {
         cover = ""
-        if (focusedGame.art) coverTimer.restart()
+        if (focusedGame.art && !gameList.moving) coverTimer.restart()
         else coverTimer.stop()
     }
     Timer {
         id: coverTimer
-        interval: 175
+        interval: 400
         onTriggered: retroBackend.game_art(focusedGame.art)
     }
     function refreshServerSystems() {
@@ -304,15 +304,6 @@ FocusScope {
             retroBackend.launch_game(row.system || selectedSystemId, row.path || "")
     }
 
-    function pageGameList(direction) {
-        if (gameRows.length === 0) return
-        var rowHeight = chrome.row
-        var rows = Math.max(1, Math.floor(gameList.height / rowHeight) - 1)
-        var next = Math.max(0, Math.min(gameList.count - 1, gameList.currentIndex + direction * rows))
-        setGameRowIndex(next)
-        gameList.positionViewAtIndex(next, ListView.Contain)
-    }
-
     function returnFromMessage() {
         var targetMode = messageReturnMode
         messageReturnMode = ""
@@ -385,6 +376,8 @@ FocusScope {
                 systemList.currentIndex = Math.min(systemList.count - 1, systemList.currentIndex + 1)
                 currentSystemIndex = systemList.currentIndex
                 event.accepted = true
+            } else if (ListNavigation.page(systemList, ListNavigation.direction(event.key), chrome.row)) {
+                event.accepted = true
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                 selectSystem(systemList.currentIndex)
                 event.accepted = true
@@ -405,11 +398,7 @@ FocusScope {
             } else if (event.key === Qt.Key_Down) {
                 setGameRowIndex(gameList.currentIndex + 1)
                 event.accepted = true
-            } else if (event.key === Qt.Key_Left || event.key === Qt.Key_PageUp) {
-                pageGameList(-1)
-                event.accepted = true
-            } else if (event.key === Qt.Key_Right || event.key === Qt.Key_PageDown) {
-                pageGameList(1)
+            } else if (ListNavigation.page(gameList, ListNavigation.direction(event.key), chrome.row)) {
                 event.accepted = true
             } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
                 if (keepDirectoryStructure() && normalizedFolder(currentGameFolder) !== "") {
@@ -466,7 +455,7 @@ FocusScope {
         target: retroBackend
 
         function onArtworkReady(art, url) {
-            if (focusedGame.art === art && !cover) cover = url
+            if (focusedGame.art === art && !cover && !coverTimer.running && !gameList.moving) cover = url
         }
         function onServerMessage(message) { serverNotice = message }
         function onSystemsLoaded(items) {
@@ -701,6 +690,8 @@ FocusScope {
         opacity: showingTransfer ? 0.27 : 1
         frame: chrome
         section: "games"
+        list: gameList
+        delayed: false // The game artwork request is already delayed by coverTimer.
         fraction: .38
         picture: cover
         heading: focusedGame.systemName || selectedSystemTitle
@@ -740,6 +731,11 @@ FocusScope {
 
     ListView {
         id: gameList
+        onMovingChanged: {
+            cover = ""
+            if (!moving && focusedGame.art) coverTimer.restart()
+            else coverTimer.stop()
+        }
         objectName: "gameList"
         visible: mode === "games" || showingTransfer
         opacity: showingTransfer ? 0.27 : 1

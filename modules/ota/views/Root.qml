@@ -17,10 +17,8 @@ FocusScope {
     property int currentIndex: -1
     property string pendingChannelId: ""
     property string statusText: "LOADING CHANNELS..."
-    property string serverName: ""
-    property string hdhomerunHost: ""
-    property string hdhomerunInputText: ""
-    property bool hdhomerunSetupVisible: false
+    property var server: ({})
+    property string noSignalDetail: "WEAK SIGNAL"
     property bool leaving: false
     property bool hasStartedPlayback: false
     property bool tuningStaticVisible: true
@@ -28,18 +26,10 @@ FocusScope {
     property bool stoppingForTune: false
     property bool streamRequestActive: false
     property int lineupRequestSerial: 0
-    property bool discoveryAttempted: false
-    property bool discovering: false
-    property string discoveredBase: ""
     property int tuneDelayMs: 1200
     property int previousIndex: -1
 
     focus: true
-
-    onHdhomerunSetupVisibleChanged: {
-        if (hdhomerunSetupVisible)
-            hdhomerunFocusTimer.restart()
-    }
 
     function channelLabel(channel) {
         if (!channel) return "NO CHANNEL"
@@ -49,42 +39,6 @@ FocusScope {
         if (number !== "") return "CH " + number
         if (name !== "") return name
         return "CHANNEL"
-    }
-
-    function settingValue(key, fallback) {
-        var value = appCore.get_setting(moduleId, key)
-        if (value === undefined || value === null || value === "") return fallback
-        return value
-    }
-
-    function loadOtaSettings() {
-        var configured = settingValue("hdhomerun_host", "")
-        if (configured !== hdhomerunHost) {
-            discoveredBase = ""
-            discoveryAttempted = false
-            hdhomerunHost = configured
-        }
-    }
-
-    function normalizeHdhomerunBase(raw) {
-        var host = (raw || "").trim()
-        if (host === "") return ""
-
-        var lineupIndex = host.toLowerCase().indexOf("/lineup.json")
-        if (lineupIndex >= 0)
-            host = host.slice(0, lineupIndex)
-
-        if (!/^https?:\/\//i.test(host))
-            host = "http://" + host
-
-        while (host.length > 0 && host.charAt(host.length - 1) === "/")
-            host = host.slice(0, -1)
-        return host
-    }
-
-    function hdhomerunLineupUrl() {
-        var base = discoveredBase || normalizeHdhomerunBase(hdhomerunHost)
-        return base === "" ? "" : base + "/lineup.json"
     }
 
     function selectedChannel() {
@@ -122,6 +76,7 @@ FocusScope {
 
         tuningStaticVisible = true
         noSignalVisible = false
+        noSignalDetail = "PRESS A TO RETRY"
         hasStartedPlayback = false
         streamRequestActive = false
         statusText = channelLabel(channel)
@@ -142,20 +97,9 @@ FocusScope {
         streamRequestActive = true
         statusText = "TUNING " + channelLabel(channel)
 
-        var streamUrl = channel.url || channel.id
-        if (!streamUrl) {
-            statusText = "HDHOMERUN CHANNEL HAS NO STREAM URL"
-            streamRequestActive = false
-            tuningStaticVisible = false
-            noSignalVisible = true
-            if (mpvController.running) {
-                stoppingForTune = true
-                mpvController.stop()
-            }
-            return
-        }
+        var streamUrl = server.stream + "?channel=" + encodeURIComponent(channel.number)
         appCore.save_setting(moduleId, "last_hdhomerun_channel_id", channel.id)
-        playStream(channel.id, streamUrl, "")
+        playStream(channel.id, streamUrl, "Authorization: Bearer " + server.token)
     }
 
     function playStream(channelId, url, httpHeaderFields) {
@@ -220,113 +164,71 @@ FocusScope {
         tuneIndex(previousIndex, false)
     }
 
-    function showHdhomerunSetup(message) {
-        tuneTimer.stop()
-        channels = []
-        currentIndex = -1
-        pendingChannelId = ""
-        streamRequestActive = false
-        hasStartedPlayback = false
-        tuningStaticVisible = true
-        noSignalVisible = false
-        hdhomerunSetupVisible = true
-        hdhomerunInputText = hdhomerunHost !== "" ? hdhomerunHost : "hdhomerun.local"
-        hdhomerunHostField.text = hdhomerunInputText
-        statusText = message || "ENTER HDHOMERUN ADDRESS"
-        if (mpvController.running)
-            mpvController.stop()
+    function lineupFailed(detail) {
+        tuningStaticVisible = false
+        noSignalDetail = detail
+        noSignalVisible = true
     }
 
-    function saveHdhomerunSetup() {
-        var value = (hdhomerunHostField.text || "").trim()
-        if (value === "") {
-            statusText = "ENTER HDHOMERUN ADDRESS"
-            hdhomerunHostField.forceActiveFocus()
-            return
-        }
-
-        hdhomerunHost = value
-        discoveredBase = ""
-        discoveryAttempted = false
-        hdhomerunSetupVisible = false
-        appCore.save_setting(moduleId, "hdhomerun_host", value)
-    }
-
-    function loadHdhomerunChannels() {
-        var lineupUrl = hdhomerunLineupUrl()
-        if (lineupUrl === "") {
-            showHdhomerunSetup("ENTER HDHOMERUN ADDRESS")
-            return
-        }
-
-        channels = []
-        currentIndex = -1
-        pendingChannelId = ""
-        streamRequestActive = false
-        hasStartedPlayback = false
-        tuningStaticVisible = true
-        noSignalVisible = false
-        hdhomerunSetupVisible = false
-        statusText = "LOADING HDHOMERUN CHANNELS..."
-
+    function loadServerChannels() {
         var requestSerial = ++lineupRequestSerial
+        server = appCore.over_the_air_server()
+        channels = []
+        choosingStation = false
+        currentIndex = -1
+        pendingChannelId = ""
+        streamRequestActive = false
+        hasStartedPlayback = false
+        tuningStaticVisible = true
+        noSignalVisible = false
+        statusText = "LOADING CHANNELS..."
+        if (!server.lineup || !server.token) {
+            lineupFailed("PAIR WITH TATER TUBE SERVER")
+            return
+        }
+
         var request = new XMLHttpRequest()
         request.onreadystatechange = function() {
-            if (request.readyState !== 4) return
-            if (requestSerial !== lineupRequestSerial || otaRoot.leaving)
+            if (request.readyState !== 4 || requestSerial !== lineupRequestSerial || leaving)
                 return
-
-            if (request.status < 200 || request.status >= 300) {
-                var configured = normalizeHdhomerunBase(hdhomerunHost).toLowerCase()
-                if (!discoveryAttempted && (configured === "http://hdhomerun.local"
-                        || configured === "https://hdhomerun.local")) {
-                    discoveryAttempted = true
-                    discovering = true
-                    statusText = "FINDING HDHOMERUN..."
-                    hdhomerunDiscovery.discover()
-                    return
-                }
-                showHdhomerunSetup("HDHOMERUN LINEUP FAILED")
+            if (request.status !== 200) {
+                lineupFailed(request.status === 401 || request.status === 403
+                             ? "PAIR WITH TATER TUBE SERVER"
+                             : request.status === 404 ? "UPDATE TATER TUBE SERVER"
+                             : "CHECK OVER THE AIR IN SERVER SETTINGS")
                 return
             }
 
             var lineup
             try {
-                lineup = JSON.parse(request.responseText)
+                lineup = JSON.parse(request.responseText).data.channels
             } catch (e) {
-                showHdhomerunSetup("HDHOMERUN LINEUP IS INVALID")
+                lineupFailed("COULD NOT READ THE CHANNEL LIST")
                 return
             }
             if (!Array.isArray(lineup)) {
-                showHdhomerunSetup("HDHOMERUN LINEUP IS INVALID")
+                lineupFailed("COULD NOT READ THE CHANNEL LIST")
                 return
             }
-
-            var parsedChannels = []
+            var parsed = []
             for (var i = 0; i < lineup.length; i++) {
-                var item = lineup[i] || {}
-                var tags = (item.Tags || "").toString().toLowerCase()
-                var streamUrl = item.URL || ""
-                if (streamUrl === "" || tags.indexOf("drm") >= 0)
-                    continue
-
-                parsedChannels.push({
-                    id: streamUrl,
-                    url: streamUrl,
-                    number: item.GuideNumber || "",
-                    name: item.GuideName || ""
-                })
+                var station = lineup[i] || {}
+                var number = (station.number || "").toString()
+                if (/^[0-9]{1,5}(\.[0-9]{1,3})?$/.test(number))
+                    parsed.push({id: number, number: number, name: station.title || ""})
             }
-
-            channels = parsedChannels
+            channels = parsed
             if (channels.length === 0) {
-                statusText = "NO HDHOMERUN CHANNELS"
+                lineupFailed("NO PLAYABLE STATIONS FOUND")
                 return
             }
 
             var restoreIndex = recommendedChannelIndex()
             if (restoreIndex < 0) {
-                var restoreId = appCore.get_setting(moduleId, "last_hdhomerun_channel_id") || ""
+                var restoreId = (appCore.get_setting(moduleId, "last_hdhomerun_channel_id") || "").toString()
+                // Older installs saved the tuner's direct playback URL.
+                var previous = restoreId.match(/\/auto\/v([0-9.]+)(?:[?#]|$)/)
+                if (previous) restoreId = previous[1]
                 restoreIndex = 0
                 for (var j = 0; j < channels.length; j++) {
                     if (channels[j].id === restoreId) {
@@ -341,32 +243,9 @@ FocusScope {
                 stationList.positionViewAtIndex(restoreIndex, ListView.Contain)
             } else tuneIndex(restoreIndex, false)
         }
-        request.open("GET", lineupUrl)
+        request.open("GET", server.lineup)
+        request.setRequestHeader("Authorization", "Bearer " + server.token)
         request.send()
-    }
-
-    Connections {
-        target: hdhomerunDiscovery
-        function onDevicesFound(devices) {
-            if (!discovering || leaving) return
-            discovering = false
-            if (devices.length === 1) {
-                discoveredBase = devices[0].baseUrl || ""
-                loadHdhomerunChannels()
-            } else {
-                showHdhomerunSetup(devices.length > 1
-                    ? "MULTIPLE TUNERS FOUND - ENTER ITS IP ADDRESS"
-                    : "HDHOMERUN NOT FOUND ON THIS NETWORK")
-            }
-        }
-    }
-
-    function loadHdhomerunSource() {
-        loadOtaSettings()
-        hdhomerunSetupVisible = false
-        lineupRequestSerial++
-        serverName = "HDHOMERUN"
-        loadHdhomerunChannels()
     }
 
     function exitOta() {
@@ -394,17 +273,9 @@ FocusScope {
             return
         }
         if (event.key === Qt.Key_Up) {
-            if (hdhomerunSetupVisible) {
-                event.accepted = true
-                return
-            }
             tuneRelative(1, false)
             event.accepted = true
         } else if (event.key === Qt.Key_Down) {
-            if (hdhomerunSetupVisible) {
-                event.accepted = true
-                return
-            }
             tuneRelative(-1, false)
             event.accepted = true
         } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
@@ -423,8 +294,10 @@ FocusScope {
             mpvController.sendKey("RIGHT")
             event.accepted = true
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            if (hdhomerunSetupVisible)
-                saveHdhomerunSetup()
+            if (noSignalVisible && !channels.length)
+                loadServerChannels()
+            else if (noSignalVisible)
+                tuneIndex(currentIndex, true)
             else
                 tuneNow()
             event.accepted = true
@@ -436,25 +309,6 @@ FocusScope {
         interval: otaRoot.tuneDelayMs
         repeat: false
         onTriggered: otaRoot.requestSelectedStream()
-    }
-
-    Timer {
-        id: hdhomerunFocusTimer
-        interval: 1
-        repeat: false
-        onTriggered: {
-            hdhomerunHostField.forceActiveFocus()
-            hdhomerunHostField.selectAll()
-        }
-    }
-
-    Connections {
-        target: appCore
-        function onModuleSettingChanged(mid, key, value) {
-            if (mid !== moduleId) return
-            if (key !== "hdhomerun_host") return
-            loadHdhomerunSource()
-        }
     }
 
     Connections {
@@ -516,7 +370,7 @@ FocusScope {
     Component.onCompleted: {
         if (menuSoundPlayer)
             menuSoundPlayer.setContextActive("qml:ota-tv", true)
-        loadHdhomerunSource()
+        loadServerChannels()
     }
 
     Component.onDestruction: {
@@ -543,69 +397,8 @@ FocusScope {
         visible: otaRoot.noSignalVisible
         inputLabel: "AIR"
         message: "NO SIGNAL"
-        detail: "WEAK SIGNAL"
+        detail: otaRoot.noSignalDetail
         z: 4
-    }
-
-    Column {
-        visible: otaRoot.hdhomerunSetupVisible
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
-        anchors.leftMargin: root.contentLeft
-        anchors.rightMargin: root.contentLeft
-        spacing: root.sh * 0.025
-
-        Text {
-            text: otaRoot.statusText
-            color: root.secondaryColor
-            font.family: root.globalFont
-            font.capitalization: Font.AllUppercase
-            font.pixelSize: root.uiFont(0.0333333)
-        }
-
-        Rectangle {
-            width: parent.width
-            height: root.sh * 0.075
-            color: root.accentColor
-
-            TextInput {
-                id: hdhomerunHostField
-                anchors.fill: parent
-                anchors.leftMargin: root.sw * 0.009375
-                anchors.rightMargin: root.sw * 0.009375
-                verticalAlignment: TextInput.AlignVCenter
-                color: root.surfaceColor
-                selectedTextColor: root.surfaceColor
-                selectionColor: root.tertiaryColor
-                font.family: root.globalFont
-                font.pixelSize: root.uiFont(0.05)
-                clip: true
-
-                function openInputKeyboard() {
-                    root.openTaterKeyboard(
-                                hdhomerunHostField, "HDHOMERUN ADDRESS", false,
-                                function() { otaRoot.saveHdhomerunSetup() },
-                                function() {
-                                    hdhomerunHostField.forceActiveFocus()
-                                })
-                }
-
-                Keys.onReturnPressed: hdhomerunHostField.openInputKeyboard()
-                Keys.onEnterPressed: hdhomerunHostField.openInputKeyboard()
-                Keys.onPressed: function(event) {
-                    if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
-                        otaRoot.exitOta()
-                        event.accepted = true
-                    }
-                }
-
-                TapHandler {
-                    onTapped: hdhomerunHostField.openInputKeyboard()
-                }
-            }
-        }
-
     }
 
     Rectangle {
@@ -616,7 +409,7 @@ FocusScope {
         width: Math.min(root.sw * 0.72, otaStatusText.implicitWidth + root.sw * 0.036)
         height: otaStatusText.implicitHeight + root.sh * 0.024
         color: Qt.rgba(0, 0, 0, 0.65)
-        visible: !otaRoot.choosingStation && !otaRoot.noSignalVisible && !otaRoot.hdhomerunSetupVisible && (otaRoot.tuningStaticVisible || !hasStartedPlayback)
+        visible: !otaRoot.choosingStation && !otaRoot.noSignalVisible && (otaRoot.tuningStaticVisible || !hasStartedPlayback)
 
         Text {
             id: otaStatusText

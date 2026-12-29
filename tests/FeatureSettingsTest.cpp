@@ -10,8 +10,11 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSemaphore>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QThreadPool>
+#include <QUrlQuery>
 #include <QtTest>
 
 class FeatureSettingsTest : public QObject {
@@ -20,6 +23,7 @@ class FeatureSettingsTest : public QObject {
 private slots:
     void rapidMenuCues();
     void downloadCue();
+    void systemSettings();
     void picks();
     void layouts_data();
     void layouts();
@@ -108,6 +112,89 @@ void FeatureSettingsTest::downloadCue()
     QVERIFY(player.playDownloadCue());
     QVERIFY(core.save_setting("", "menu_sounds_enabled", false));
     QVERIFY(!player.playDownloadCue());
+}
+
+void FeatureSettingsTest::systemSettings()
+{
+    QTemporaryDir data;
+    QVERIFY(data.isValid());
+    const QString base = QStringLiteral(TATER_TUBE_TEST_APP_ROOT);
+    AppCore core(base, data.path());
+    QVERIFY(core.save_setting("", "server_setup_complete", true));
+
+    QQmlEngine engine;
+    engine.addImportPath(base + "/views");
+    auto *ctx = engine.rootContext();
+    ctx->setContextProperty("appCore", &core);
+    ctx->setContextProperty("qtQuickEffectsAvailable", false);
+    for (const auto *name : {"inputManager", "mpvController", "deviceSettingsBackend", "menuSoundPlayer"})
+        ctx->setContextProperty(name, static_cast<QObject *>(nullptr));
+    ctx->setContextProperty("macScreenX", QVariant(0));
+    ctx->setContextProperty("macScreenY", QVariant(0));
+    ctx->setContextProperty("macScreenWidth", 1024);
+    ctx->setContextProperty("macScreenHeight", 768);
+
+    auto *pool = QThreadPool::globalInstance();
+    const int previousThreads = pool->maxThreadCount();
+    QSemaphore releaseChecks;
+    pool->setMaxThreadCount(1);
+    pool->start([&releaseChecks] { releaseChecks.acquire(); });
+    const auto restorePool = qScopeGuard([&] {
+        releaseChecks.release();
+        pool->waitForDone();
+        pool->setMaxThreadCount(previousThreads);
+    });
+
+    QSignalSpy fanUpdates(&core, &AppCore::argonFanInfoChanged);
+    QSignalSpy sshUpdates(&core, &AppCore::sshInfoChanged);
+    QQmlComponent ui(&engine);
+    ui.setData(R"QML(import QtQuick
+Main {
+    id: root
+    property alias settingsPage: settings.item
+    Loader {
+        id: settings
+        anchors.fill: parent
+        Component.onCompleted: setSource("views/Settings.qml", {navListState: {sectionKey: "system"}})
+    }
+})QML", QUrl::fromLocalFile(base + "/system-settings-test.qml"));
+    QVERIFY2(ui.isReady(), qPrintable(ui.errorString()));
+    QScopedPointer<QObject> window(ui.createWithInitialProperties({{"visible", false}}));
+    QVERIFY(window);
+    auto *page = window->property("settingsPage").value<QObject *>();
+    QVERIFY(page);
+
+    const bool systemControls = !core.handheldBuild() && !core.isSteamBuild();
+    QCOMPARE(fanUpdates.count(), systemControls ? 1 : 0);
+    QCOMPARE(sshUpdates.count(), systemControls ? 1 : 0);
+    auto changeSetting = [&](const QString &identifier, const QString &value) {
+        const auto rows = page->property("settingsItems").value<QJSValue>();
+        for (int index = 0; index < rows.property("length").toInt(); ++index) {
+            const auto row = rows.property(index);
+            if (row.property("key").toString() == identifier || row.property("part").toString() == identifier)
+                return QMetaObject::invokeMethod(page, "setListSingleValue", Q_ARG(QVariant, index),
+                                                 Q_ARG(QVariant, QVariant::fromValue(row)), Q_ARG(QVariant, value));
+        }
+        return false;
+    };
+
+    QVERIFY(changeSetting("sleep_timer_mode", "30 Min"));
+    const qint64 deadline = core.get_setting("", "sleep_timer_end_ms").toLongLong();
+    QCOMPARE(core.get_setting("", "sleep_timer_mode").toString(), "30 Min");
+    QCOMPARE(window->property("sleepTimerEndMs").toLongLong(), deadline);
+    QVERIFY(deadline > QDateTime::currentMSecsSinceEpoch() + 29 * 60000);
+    QVERIFY(changeSetting("minute", "42"));
+    QCOMPARE(core.get_setting("", "vcr_clock_minutes").toInt() % 60, 42);
+    QVERIFY(changeSetting("sleep_timer_mode", "Off"));
+    QCOMPARE(core.get_setting("", "sleep_timer_end_ms").toLongLong(), 0);
+    QCoreApplication::processEvents();
+    QCOMPARE(fanUpdates.count(), systemControls ? 1 : 0);
+    QCOMPARE(sshUpdates.count(), systemControls ? 1 : 0);
+    QCOMPARE(core.argonFanInfo().value("busy").toBool(), systemControls);
+
+    releaseChecks.release();
+    QTRY_COMPARE(fanUpdates.count(), systemControls ? 2 : 0);
+    QTRY_COMPARE(sshUpdates.count(), systemControls ? 2 : 0);
 }
 
 void FeatureSettingsTest::features_data()
@@ -222,7 +309,6 @@ Item {
         signal streamFinished()
         signal errorOccurred(string message)
     }
-    QtObject { id: hdhomerunDiscovery; function discover() {} signal devicesFound(var devices) }
     QtObject {
         id: mpvController
         property string lastUrl: ""
@@ -432,19 +518,87 @@ Item {
         key(Qt::Key_X);
         QCOMPARE(opened.count(),1);
         QCOMPARE(opened.first().first().toString(),"modules/usenet/views/Root.qml");
-        core.save_setting(tube,"tater_server_token","");
+        QTcpServer tubeApi;
+        QVERIFY(tubeApi.listen(QHostAddress::LocalHost));
+        QList<QUrl> tubeRequests;
+        bool holdStreamCatalog = true;
+        connect(&tubeApi, &QTcpServer::newConnection, &tubeApi, [&] {
+            auto *socket = tubeApi.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                if (!socket->peek(socket->bytesAvailable()).contains("\r\n\r\n"))
+                    return;
+                const QUrl url = QUrl::fromEncoded(socket->readAll().split(' ').value(1));
+                const auto path = url.path();
+                QByteArray body = R"({"data":{}})";
+                if (path == "/api/tater/usenet/catalog") {
+                    tubeRequests << url;
+                    if (url.hasQuery()) {
+                        body = R"({"data":{"categories":[{"type":"localRoot","children":[
+                            {"type":"continue","title":"Continue Watching"},
+                            {"type":"local","id":"local:tv","title":"TV Shows","fullTitle":"Local / TV Shows"}]}]}})";
+                    } else {
+                        if (holdStreamCatalog)
+                            return;
+                        body = R"({"data":{"categories":[{"type":"group","id":"stream","children":[
+                            {"type":"search","title":"Search"},{"id":"watch-again","title":"Watch Again"}]}]}})";
+                    }
+                } else if (path.startsWith("/api/tater/usenet/") || path == "/api/tater/bumpers/settings" ||
+                           path == "/api/tater/playstate/continue") {
+                    tubeRequests << url;
+                    body = R"({"data":{"items":[{"title":"Local fixture"}]}})";
+                }
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                              + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+        core.save_setting(tube,"tater_server_url",QString("http://127.0.0.1:%1").arg(tubeApi.serverPort()));
         show("modules/usenet/views/Browse.qml");
         QVERIFY(page);
         auto *categories = page->findChild<QQuickItem *>("tubeCategories");
         auto *items = page->findChild<QQuickItem *>("tubeItems");
         QVERIFY(categories && items);
-        emit pairing.categoriesLoaded({QVariantMap{{"title","Local library"},{"type","localRoot"}},
-                                       QVariantMap{{"title","Movies"},{"count",5}},
-                                       QVariantMap{{"title","TV Shows"},{"count",3}},
-                                       QVariantMap{{"title","Tube TV"}}});
+        auto tubeLabels = [&] {
+            QStringList labels;
+            for (const auto &row : page->property("categoryRows").value<QJSValue>().toVariant().toList())
+                labels << row.toMap().value("title").toString();
+            return labels;
+        };
         QVERIFY(categories->isVisible());
         QCOMPARE(categories->width(), size.width()-2*categories->x());
+        QCOMPARE(tubeLabels(), (QStringList{"Tube TV", "Continue Watching", "Recently Added", "Movies and TV Shows", "Stream"}));
+        QSignalSpy openTv(page, SIGNAL(navigateTo(QString,QVariant,QVariant)));
+        key(Qt::Key_Return);
+        QCOMPARE(openTv.count(), 1);
+        QCOMPARE(openTv.takeFirst().first().toString(), "TubeTvMenu.qml");
+        QTest::qWait(30);
+        QVERIFY(tubeRequests.isEmpty());
         shot("tube-categories");
+
+        categories->setProperty("currentIndex", 4);
+        key(Qt::Key_Return);
+        QTRY_COMPARE(tubeRequests.size(), 1);
+        QCOMPARE(prop("mode"), "loading");
+        key(Qt::Key_Escape);
+        QCOMPARE(prop("mode"), "categories");
+        QCOMPARE(categories->property("currentIndex").toInt(), 4);
+        holdStreamCatalog = false;
+        key(Qt::Key_Return);
+        QTRY_COMPARE(prop("mode"), "subcategories");
+        QCOMPARE(tubeLabels(), (QStringList{"Search", "Watch Again"}));
+        QVERIFY(!tubeRequests.last().hasQuery());
+        key(Qt::Key_Escape);
+
+        categories->setProperty("currentIndex", 1);
+        key(Qt::Key_Return);
+        QTRY_COMPARE(prop("mode"), "items");
+        QCOMPARE(tubeRequests.last().path(), "/api/tater/playstate/continue");
+        key(Qt::Key_Escape);
+        QCOMPARE(categories->property("currentIndex").toInt(), 1);
+        categories->setProperty("currentIndex", 2);
+        key(Qt::Key_Return);
+        QTRY_COMPARE(prop("mode"), "items");
+        QCOMPARE(QUrlQuery(tubeRequests.last()).queryItemValue("category_id"), "local-discover:recent");
 
         const QUrl cover = QUrl::fromLocalFile(base + "/assets/images/sections/vod.png");
         const QUrl missing = QUrl::fromLocalFile(base + "/no-such-poster.png");
@@ -460,17 +614,23 @@ Item {
         QTRY_VERIFY_WITH_TIMEOUT(items->width() < full, 1500);
         shot("tube-art");
         key(Qt::Key_Down);
-        QTest::qWait(300); // Let the delayed image request fail.
+        QTest::qWait(550); // Let the delayed image request fail.
         QCOMPARE(items->width(), full);
         key(Qt::Key_Up);
         QTRY_VERIFY_WITH_TIMEOUT(items->width() < full, 1500);
         key(Qt::Key_Up);
         QCOMPARE(items->width(), full);
 
-        page->setProperty("showShortcut",true);
-        const QVariantList children{QVariantMap{{"type","local"},{"id","local:tv"},{"title","TV Shows"}}};
-        emit pairing.categoriesLoaded({QVariantMap{{"type","localRoot"},{"title","Local"},{"children",children}}});
-        QCOMPARE(prop("currentCategoryTitle"), "TV Shows");
+        key(Qt::Key_Escape);
+        QCOMPARE(categories->property("currentIndex").toInt(), 2);
+        page->setProperty("showShortcut", true);
+        categories->setProperty("currentIndex", 3);
+        const auto firstLibraryRequest = tubeRequests.size();
+        key(Qt::Key_Return);
+        QTRY_COMPARE(prop("currentCategoryTitle"), "Local / TV Shows");
+        QTRY_COMPARE(prop("mode"), "items");
+        QCOMPARE(QUrlQuery(tubeRequests.at(firstLibraryRequest)).queryItemValue("xbox_browse"), "1");
+        QCOMPARE(QUrlQuery(tubeRequests.last()).queryItemValue("category_id"), "local:tv");
         QVariantList series,films,episodes;
         const QStringList titles = {"Night Shift","Pacific Avenue","Moon Patrol","The Long Way Home","Racing the Sun","Satellite City"};
         for (auto title : titles) {
@@ -499,46 +659,44 @@ Item {
         firstFilm.insert("pixelPoster",pixelCover);
         films[0] = firstFilm;
         emit pairing.itemsLoaded("Movies",films);
-        QVERIFY(!page->property("useMovieShelf").toBool());
+        QTest::qWait(500);
+        QCOMPARE(items->width(),full);
         firstFilm.insert("poster",cover);
         films[0] = firstFilm;
+        auto secondFilm = films[1].toMap();
+        secondFilm.insert("poster",cover);
+        films[1] = secondFilm;
         emit pairing.itemsLoaded("Movies",films);
         QVERIFY(page->property("browsingMovies").toBool());
-        key(Qt::Key_Right);
+        QVERIFY(items->isVisible());
+        QCOMPARE(items->width(),full);
+        QTRY_VERIFY_WITH_TIMEOUT(items->width() < full,1500);
+        key(Qt::Key_Down);
         QCOMPARE(page->property("currentItemIndex").toInt(),1);
+        QCOMPARE(items->width(),full);
+        QTRY_VERIFY_WITH_TIMEOUT(items->width() < full,1500);
         shot("movies");
-        auto *shelf = page->findChild<QQuickItem *>("movieShelf");
-        QVERIFY(shelf);
-        const int columns = wide ? 5 : 4;
-        QTRY_VERIFY(shelf->property("currentItem").value<QQuickItem *>());
-        const auto sleeveWidth = shelf->property("currentItem").value<QQuickItem *>()->width();
-        const auto spacing = shelf->property("spacing").toReal();
-        QCOMPARE(sleeveWidth * columns + spacing * (columns - 1), shelf->width());
-        auto *firstPoster = shelf->property("contentItem").value<QQuickItem *>();
-        QVERIFY(firstPoster);
-        auto coverVisible = [&](const QUrl &expected) {
-            for (auto *row : firstPoster->childItems()) {
-                auto *poster = row->findChild<QQuickItem *>("moviePoster");
-                if (poster && poster->property("source").toUrl() == expected && poster->property("status").toInt()==1)
-                    return true;
-            }
-            return false;
-        };
-        QTRY_VERIFY_WITH_TIMEOUT(coverVisible(cover),1500);
-        QVERIFY(!coverVisible(pixelCover));
-        firstFilm.remove("pixelPoster");
-        films[0] = firstFilm;
-        emit pairing.itemsLoaded("Movies",films);
-        QTRY_VERIFY_WITH_TIMEOUT(coverVisible(cover),1500);
-        if (page->property("currentItemIndex").toInt()==0) key(Qt::Key_Right);
+        const auto *row = items->property("currentItem").value<QQuickItem *>();
+        QVERIFY(row && row->height() > 0);
+        const qreal rowHeight = row->height();
+        const int pageRows = qMax(1,qRound(items->height()/rowHeight));
+        QVariantList longFilms = films;
+        for (int i = 0; i < pageRows * 4; ++i) longFilms.append(films.last());
+        emit pairing.itemsLoaded("Movies",longFilms);
+        key(Qt::Key_Right);
+        QCOMPARE(page->property("currentItemIndex").toInt(),pageRows);
+        QVERIFY(items->property("contentY").toReal() >= (pageRows - 1) * rowHeight);
         key(Qt::Key_PageDown);
-        QCOMPARE(page->property("currentItemIndex").toInt(),5);
-        // The six-film fixture clamps page-down from index 1 to the same last
-        // film for either layout. Page-up must move exactly one visible shelf.
+        QCOMPARE(page->property("currentItemIndex").toInt(),2 * pageRows);
+        QCOMPARE(items->width(),full);
+        key(Qt::Key_Left);
+        QCOMPARE(page->property("currentItemIndex").toInt(),pageRows);
         key(Qt::Key_PageUp);
-        QCOMPARE(page->property("currentItemIndex").toInt(), 5 - columns);
-        key(Qt::Key_PageDown);
-        QCOMPARE(page->property("currentItemIndex").toInt(), 5);
+        QCOMPARE(page->property("currentItemIndex").toInt(),0);
+        key(Qt::Key_PageUp);
+        QCOMPARE(page->property("currentItemIndex").toInt(),0);
+        emit pairing.itemsLoaded("Movies",films);
+        items->setProperty("currentIndex",5);
         QSignalSpy play(page,SIGNAL(navigateTo(QString,QVariant,QVariant)));
         key(Qt::Key_Return);
         QVERIFY(page->property("movieDetails").toBool());
@@ -554,6 +712,8 @@ Item {
         QCOMPARE(play.first().first().toString(),"LocalPlayer.qml");
         const auto resumed = play.first().at(1).value<QJSValue>();
         QCOMPARE(resumed.property("item").property("viewOffset").toInt(),1500000);
+        core.save_setting(tube,"tater_server_token","");
+        core.save_setting(tube,"tater_server_url","http://127.0.0.1:1");
         show("modules/usenet/views/LocalShow.qml");
         QVERIFY(page);
         page->setProperty("item",series.first());
@@ -680,11 +840,38 @@ Item {
             show(QStringLiteral("modules/")+name+".qml");
             QVERIFY2(page,name);
         }
-        page->setProperty("hdhomerunSetupVisible",false);
-        page->setProperty("channels",QVariantList{QVariantMap{{"name","Station One"},{"number","2.1"}},
-                                                 QVariantMap{{"name","Station Two"},{"number","14.3"}}});
-        page->setProperty("choosingStation",true);
+        QTcpServer otaApi;
+        QVERIFY(otaApi.listen(QHostAddress::LocalHost));
+        bool requestedPairedLineup = false;
+        connect(&otaApi, &QTcpServer::newConnection, &otaApi, [&] {
+            while (auto *socket = otaApi.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                    const QByteArray request = socket->peek(socket->bytesAvailable());
+                    if (!request.contains("\r\n\r\n")) return;
+                    socket->readAll();
+                    const bool lineup = request.startsWith("GET /api/tater/ota/lineup ");
+                    if (lineup)
+                        requestedPairedLineup = request.toLower().contains("\r\nauthorization: bearer ota-fixture\r\n");
+                    const QByteArray body = lineup ? QByteArrayLiteral(
+                        R"({"data":{"channels":[{"number":"2.1","title":"Station One"},{"number":"14.3","title":"Station Two"}]}})")
+                        : QByteArrayLiteral("{}");
+                    socket->write((lineup ? QByteArrayLiteral("HTTP/1.1 200 OK") : QByteArrayLiteral("HTTP/1.1 404 Not Found"))
+                                  + "\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                                  + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+        const QString otaServer = QStringLiteral("http://127.0.0.1:%1").arg(otaApi.serverPort());
+        QVERIFY(core.save_tater_pairing(otaServer, "ota-fixture"));
+        page->setProperty("navParams", QVariantMap{{"openChannels", true}});
+        QVERIFY(QMetaObject::invokeMethod(page, "loadServerChannels"));
+        QTRY_VERIFY(page->property("choosingStation").toBool());
+        QVERIFY(requestedPairedLineup);
         shot("channels");
+        QVERIFY(QMetaObject::invokeMethod(page, "tuneIndex", Q_ARG(QVariant, 1), Q_ARG(QVariant, true)));
+        QCOMPARE(audio->property("lastUrl").toString(), otaServer + "/api/tater/ota/stream?channel=14.3");
+        QCOMPARE(audio->property("lastHeaders").toString(), "Authorization: Bearer ota-fixture");
         return;
     }
     auto keys = [&] {

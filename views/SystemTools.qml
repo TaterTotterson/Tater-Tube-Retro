@@ -43,7 +43,7 @@ FocusScope {
             ]
         } else {
             rows = [
-                { title: "Navigate", status: "D-PAD / STICK", detail: "Move through menus. Use the triggers to page through lists when mapped." },
+                { title: "Navigate", status: "D-PAD / STICK", detail: "Up and down move one row. Left and right jump a page. Hold a mapped trigger to page quickly." },
                 { title: "Confirm / Back", status: binding("b", "ENTER") + " / " + binding("a", "ESC"), detail: "Open an item or return. Back from the home menu opens Settings." },
                 { title: "Exit a Game / Cancel Download", status: binding("home", "HOME"), detail: "Return to Tater. Native ports may also offer their own exit menu." },
                 { title: "Game Exit Fallback", detail: binding("up", "D-PAD UP") + " + " + binding("l", "L1") + " + " + binding("r", "R1") + " + " + binding("x", "TOP FACE") + " together." },

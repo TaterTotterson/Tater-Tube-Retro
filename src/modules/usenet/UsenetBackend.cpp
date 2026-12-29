@@ -474,17 +474,36 @@ void UsenetBackend::pair_server(const QString &serverUrl, const QString &pin)
     });
 }
 
-void UsenetBackend::load_categories()
+void UsenetBackend::cancel_category_load()
 {
+    if (!m_categoriesReply)
+        return;
+    auto *reply = m_categoriesReply;
+    m_categoriesReply = nullptr;
+    reply->abort();
+}
+
+void UsenetBackend::load_categories(bool localOnly)
+{
+    cancel_category_load();
     if (get_auth_state() != QStringLiteral("authed")) {
         emit errorOccurred(QStringLiteral("ENTER SERVER SETTINGS"));
         return;
     }
 
-    QNetworkRequest request(taterApiUrl(QStringLiteral("/api/tater/usenet/catalog")));
+    QVariantMap params;
+    if (localOnly)
+        params.insert(QStringLiteral("xbox_browse"), QStringLiteral("1"));
+    QNetworkRequest request(taterApiUrl(QStringLiteral("/api/tater/usenet/catalog"), params));
     addTaterAuthHeader(request);
     QNetworkReply *reply = m_network.get(request);
+    m_categoriesReply = reply;
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        if (reply != m_categoriesReply) {
+            reply->deleteLater();
+            return;
+        }
+        m_categoriesReply = nullptr;
         handleCategoriesReply(reply);
     });
 }

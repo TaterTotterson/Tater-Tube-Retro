@@ -57,9 +57,12 @@ QVariantMap changedConfirm(QVariantMap mapping, const QString &token) {
 class KeyRecorder : public QObject {
 public:
     QList<int> presses;
+    QList<int> repeats;
     bool eventFilter(QObject *, QEvent *event) override {
-        if (event->type() == QEvent::KeyPress && !static_cast<QKeyEvent *>(event)->isAutoRepeat())
-            presses.append(static_cast<QKeyEvent *>(event)->key());
+        if (event->type() == QEvent::KeyPress) {
+            const auto *key = static_cast<QKeyEvent *>(event);
+            (key->isAutoRepeat() ? repeats : presses).append(key->key());
+        }
         return false;
     }
 };
@@ -85,6 +88,7 @@ private slots:
     void legacyMappingMigratesToOneProfile();
     void completeLegacyMappingKeepsItsOwnerAfterRestart();
     void remappingAndDeadzoneDeliverOneActionPerPress();
+    void triggersRepeatPageActions();
     void setupKeepsOneProfileForBothSdlNames();
     void oldGeneratedMappingsDoNotDoublePress();
     void wifiAndBatteryRenderConnectionStates();
@@ -402,6 +406,41 @@ void UsabilityTest::remappingAndDeadzoneDeliverOneActionPerPress() {
     input.endControllerMapping();
     input.setTargetWindow(nullptr);
     SDL_JoystickClose(joy); SDL_JoystickDetachVirtual(pad);
+}
+
+void UsabilityTest::triggersRepeatPageActions() {
+    QTemporaryDir dir;
+    InputManager input(dir.path());
+    const int pad = attachPad("Page test pad", 619);
+    if (pad < 0) QSKIP("SDL virtual controllers require SDL 2.24");
+    QTRY_COMPARE(input.controllers().size(), 1);
+    SDL_Joystick *joy = SDL_JoystickOpen(pad);
+    QVERIFY(joy);
+    QQuickWindow window;
+    window.resize(640, 480);
+    window.show();
+    window.requestActivate();
+    QTRY_VERIFY(window.isActive());
+    KeyRecorder keys;
+    window.installEventFilter(&keys);
+    input.setTargetWindow(&window);
+
+    for (const int axis : {4, 5}) {
+        const auto key = axis == 4 ? Qt::Key_PageUp : Qt::Key_PageDown;
+        SDL_JoystickSetVirtualAxis(joy, axis, SDL_JOYSTICK_AXIS_MAX);
+        QTRY_COMPARE(keys.presses.count(key), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(keys.repeats.count(key) >= 3, 650);
+        SDL_JoystickSetVirtualAxis(joy, axis, SDL_JOYSTICK_AXIS_MIN);
+        QTest::qWait(60);
+        const auto count = keys.repeats.count(key);
+        QTest::qWait(200);
+        QCOMPARE(keys.repeats.count(key), count);
+        QCOMPARE(keys.presses.count(key), 1);
+    }
+
+    input.setTargetWindow(nullptr);
+    SDL_JoystickClose(joy);
+    SDL_JoystickDetachVirtual(pad);
 }
 
 void UsabilityTest::wifiAndBatteryRenderConnectionStates() {

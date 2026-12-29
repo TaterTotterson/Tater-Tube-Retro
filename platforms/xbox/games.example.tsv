@@ -1,0 +1,3 @@
+# system<TAB>title<TAB>path
+# Copy this to games.tsv and remove the leading # from the entries you use.
+#snes	Example SNES homebrew	roms/example.sfc

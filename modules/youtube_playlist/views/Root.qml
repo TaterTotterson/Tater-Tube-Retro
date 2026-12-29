@@ -261,16 +261,6 @@ FocusScope {
         commercialCategoryList.currentIndex = Math.max(0, Math.min(index, commercialCategoryRows.length - 1))
     }
 
-    function pageCommercialCategories(direction) {
-        if (commercialCategoryRows.length === 0) return
-        var rowHeight = chrome.row
-        var rows = Math.max(1, Math.floor(commercialCategoryList.height / rowHeight) - 1)
-        var next = Math.max(0, Math.min(commercialCategoryList.count - 1,
-                                        commercialCategoryList.currentIndex + direction * rows))
-        commercialCategoryList.currentIndex = next
-        commercialCategoryList.positionViewAtIndex(next, ListView.Contain)
-    }
-
     function localCommercialPool() {
         if (!tvCommercialsEnabled())
             return []
@@ -807,15 +797,6 @@ FocusScope {
             mpvController.stop()
     }
 
-    function pageVideoList(direction) {
-        if (videos.length === 0) return
-        var rowHeight = chrome.row
-        var rows = Math.max(1, Math.floor(videoList.height / rowHeight) - 1)
-        var next = Math.max(0, Math.min(videoList.count - 1, videoList.currentIndex + direction * rows))
-        setVideoRowIndex(next)
-        videoList.positionViewAtIndex(next, ListView.Contain)
-    }
-
     Keys.onPressed: function(event) {
         if (mode === "resolving") {
             if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
@@ -832,6 +813,8 @@ FocusScope {
             } else if (event.key === Qt.Key_Down) {
                 libraryList.currentIndex = Math.min(libraryList.count - 1, libraryList.currentIndex + 1)
                 currentPlaylistIndex = libraryList.currentIndex
+                event.accepted = true
+            } else if (ListNavigation.page(libraryList, ListNavigation.direction(event.key), chrome.row)) {
                 event.accepted = true
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
                 selectPlaylist(libraryList.currentIndex)
@@ -853,6 +836,8 @@ FocusScope {
             } else if (event.key === Qt.Key_Down) {
                 tvMenuList.currentIndex = Math.min(tvMenuList.count - 1, tvMenuList.currentIndex + 1)
                 event.accepted = true
+            } else if (ListNavigation.page(tvMenuList, ListNavigation.direction(event.key), chrome.row)) {
+                event.accepted = true
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
                 selectTvMenu(tvMenuList.currentIndex)
                 event.accepted = true
@@ -871,11 +856,7 @@ FocusScope {
                 commercialCategoryList.currentIndex = Math.min(commercialCategoryList.count - 1,
                                                                commercialCategoryList.currentIndex + 1)
                 event.accepted = true
-            } else if (event.key === Qt.Key_Left || event.key === Qt.Key_PageUp) {
-                pageCommercialCategories(-1)
-                event.accepted = true
-            } else if (event.key === Qt.Key_Right || event.key === Qt.Key_PageDown) {
-                pageCommercialCategories(1)
+            } else if (ListNavigation.page(commercialCategoryList, ListNavigation.direction(event.key), chrome.row)) {
                 event.accepted = true
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
                 toggleCommercialCategory(commercialCategoryList.currentIndex)
@@ -916,11 +897,8 @@ FocusScope {
             } else if (event.key === Qt.Key_Down) {
                 setVideoRowIndex(videoList.currentIndex + 1)
                 event.accepted = true
-            } else if (event.key === Qt.Key_Left || event.key === Qt.Key_PageUp) {
-                pageVideoList(-1)
-                event.accepted = true
-            } else if (event.key === Qt.Key_Right || event.key === Qt.Key_PageDown) {
-                pageVideoList(1)
+            } else if (ListNavigation.page(videoList, ListNavigation.direction(event.key), chrome.row)) {
+                setVideoRowIndex(videoList.currentIndex)
                 event.accepted = true
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
                 selectVideoRow(videoList.currentIndex)

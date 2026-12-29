@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <QByteArray>
 #include <QObject>
 #include <QVariant>
@@ -32,6 +33,8 @@ class AppCore : public QObject {
     Q_PROPERTY(bool steamBuild READ isSteamBuild CONSTANT)
     Q_PROPERTY(bool handheldBuild READ handheldBuild CONSTANT)
     Q_PROPERTY(QStringList menuSoundPacks READ menuSoundPacks CONSTANT)
+    Q_PROPERTY(QVariantMap sshInfo READ sshInfo NOTIFY sshInfoChanged)
+    Q_PROPERTY(QVariantMap argonFanInfo READ argonFanInfo NOTIFY argonFanInfoChanged)
     Q_PROPERTY(QVariantList taterRecommendations READ taterRecommendations NOTIFY taterRecommendationsChanged)
     Q_PROPERTY(QVariantMap taterRecommendationBatch READ taterRecommendationBatch NOTIFY taterRecommendationsChanged)
     Q_PROPERTY(QString taterPicksTitle READ taterPicksTitle NOTIFY taterRecommendationsChanged)
@@ -45,6 +48,8 @@ public:
     bool handheldBuild() const { return RuntimePlatform::handheldBuild(); }
     QString appRoot() const { return m_appRoot; }
     QString dataRoot() const { return m_dataRoot; }
+    QVariantMap sshInfo() const { return m_sshInfo; }
+    QVariantMap argonFanInfo() const { return m_argonFanInfo; }
     QVariantList taterRecommendations() const { return m_taterRecommendations; }
     QVariantMap taterRecommendationBatch() const { return m_taterRecommendationBatch; }
     QString taterPicksTitle() const;
@@ -65,7 +70,9 @@ public:
     Q_INVOKABLE QString menuSoundPack() const;
     Q_INVOKABLE bool needs_server_setup() const;
     Q_INVOKABLE bool save_tater_pairing(const QString &url, const QString &token);
+    Q_INVOKABLE QVariantMap over_the_air_server() const;
     Q_INVOKABLE bool save_setting(const QString &moduleId, const QString &key, const QVariant &value);
+    Q_INVOKABLE bool save_app_settings(const QVariantMap &values);
     Q_INVOKABLE QVariant get_module_info(const QString &moduleId);
     Q_INVOKABLE QVariant get_module_settings_schema(const QString &moduleId);
     Q_INVOKABLE void invoke_module_action(const QString &moduleId, const QString &slotName);
@@ -78,8 +85,9 @@ public:
     Q_INVOKABLE QVariantMap getUpdateInfo() const;
     Q_INVOKABLE void checkForUpdates();
     Q_INVOKABLE void installUpdate();
-    Q_INVOKABLE QVariantMap getSshInfo() const;
-    Q_INVOKABLE QVariantMap setSshEnabled(bool enabled);
+    Q_INVOKABLE void refreshSystemControls();
+    Q_INVOKABLE void setSshEnabled(bool enabled);
+    Q_INVOKABLE void setArgonFanMode(const QString &mode);
     Q_INVOKABLE QVariantMap getBluetoothInfo() const;
     Q_INVOKABLE QVariantMap setBluetoothEnabled(bool enabled);
     Q_INVOKABLE QVariantMap scanBluetoothDevices();
@@ -90,8 +98,6 @@ public:
     Q_INVOKABLE void connectBluetoothDeviceAsync(const QString &address);
     Q_INVOKABLE QVariantMap forgetBluetoothDevice(const QString &address);
     Q_INVOKABLE void forgetBluetoothDeviceAsync(const QString &address);
-    Q_INVOKABLE QVariantMap getArgonFanInfo() const;
-    Q_INVOKABLE QVariantMap setArgonFanMode(const QString &mode);
     Q_INVOKABLE void refreshTaterRecommendations();
     Q_INVOKABLE void loadTaterPickArtwork(const QString &id, const QString &field);
     Q_INVOKABLE void requestRetroPickArt(const QString &batchId, const QStringList &watches,
@@ -129,6 +135,8 @@ signals:
     void updateCheckFinished(const QVariantMap &result);
     void updateInstallFinished(const QVariantMap &result);
     void updateInstallProgress(const QVariantMap &state);
+    void sshInfoChanged();
+    void argonFanInfoChanged();
     void bluetoothScanFinished(const QVariantMap &result);
     void bluetoothActionFinished(const QString &action, const QVariantMap &result);
     void taterRecommendationsChanged();
@@ -152,6 +160,9 @@ private slots:
 private:
     QJsonObject loadConfig() const;
     bool saveConfig(const QJsonObject &config) const;
+    bool saveSettings(const QString &moduleId, const QVariantMap &values);
+    void runSystemControl(QVariantMap &info, void (AppCore::*infoChanged)(),
+                          std::function<QVariantMap()> operation);
     QString moduleIdForBackend(QObject *backend) const;
     QString updateManifestUrl() const;
     bool canInstallUpdates() const;
@@ -182,6 +193,8 @@ private:
     QString m_dataRoot;
     QList<ModuleEntry> m_modules;
     QMap<QString, QObject*> m_backends;
+    QVariantMap m_sshInfo;
+    QVariantMap m_argonFanInfo;
     QNetworkAccessManager *m_updateNetwork = nullptr;
     QTimer *m_handheldUpdateTimer = nullptr;
     QByteArray m_handheldUpdateState;

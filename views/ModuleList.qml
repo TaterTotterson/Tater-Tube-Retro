@@ -197,7 +197,9 @@ FocusScope {
         Keys.onReturnPressed: appRoot.openSelected(false)
         Keys.onEnterPressed: appRoot.openSelected(false)
         Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_X && chrome.xAction) {
+            if (ListNavigation.page(menuList, ListNavigation.direction(event.key), chrome.row)) {
+                event.accepted = true
+            } else if (event.key === Qt.Key_X && chrome.xAction) {
                 event.accepted = true
                 if (!event.isAutoRepeat) appRoot.openSelected(true)
             } else if (root.isBackKey(event.key)) {

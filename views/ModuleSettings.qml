@@ -378,11 +378,12 @@ FocusScope {
             else if (menu.pairing) { /* Wait for pairing or Back. */ }
             else if (key === Qt.Key_Up) currentIndex = Math.max(0, currentIndex - 1)
             else if (key === Qt.Key_Down) currentIndex = Math.min(count - 1, currentIndex + 1)
-            else if (key === Qt.Key_Left || key === Qt.Key_Right)
+            else if ((key === Qt.Key_Left || key === Qt.Key_Right)
+                     && ["toggle","list_single"].includes(menu.activeRow.type))
                 menu.change(menu.activeRow, key === Qt.Key_Left ? -1 : 1)
             else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space)
                 menu.activate(menu.activeRow)
-            else return
+            else if (!ListNavigation.page(list, ListNavigation.direction(key), chrome.row)) return
             event.accepted = true
         }
 

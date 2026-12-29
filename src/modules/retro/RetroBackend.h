@@ -6,6 +6,7 @@
 #include <QHash>
 #include <QProcess>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QStringList>
@@ -138,6 +139,7 @@ private:
     void initServerGames();
     void loadServerGames(bool show);
     void beginServerGame(const QString &system, const QString &path, const QString &port = {});
+    void reportGamePlayback(bool playing);
     void finishServerGame();
     void rebuildServerLists();
     void serverEvent(const QString &id, const QString &key, const QVariant &value);
@@ -148,6 +150,10 @@ private:
     QVariant m_coreGamePicks;
     std::shared_ptr<GameServer> m_sessionServer;
     QElapsedTimer m_playTimer;
+    QTimer m_playbackHeartbeat;
+    QNetworkAccessManager m_playbackNetwork;
+    QJsonObject m_playbackReport;
+    qint64 m_playbackStartedAtMS = 0;
     QString m_serverIdentity;
     bool m_serverRequested = false;
     bool m_serverLoading = false;

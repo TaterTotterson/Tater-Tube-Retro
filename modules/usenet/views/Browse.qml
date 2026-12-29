@@ -19,14 +19,21 @@ FocusScope {
     property string mode: "loading"
     property bool menuSoundSessionActive: false
     property string statusText: "LOADING THE TUBE..."
-    property var categories: []
+    readonly property var tubeMenu: [
+        {type: "tubeTv", title: "Tube TV", detail: "Live channels"},
+        {type: "continue", title: "Continue Watching"},
+        {type: "localDiscover", id: "local-discover:recent", title: "Recently Added"},
+        {type: "library", title: "Movies and TV Shows", detail: "Libraries"},
+        {type: "stream", title: "Stream", detail: "On-demand streaming"}
+    ]
+    property var sectionMenus: ({})
+    property string pendingSection: ""
     property var subcategories: []
     property var categoryStack: []
     property var itemStack: []
     property var libraryRequest: null
     property int restoreItem: 0
-    property var shortcutRows: []
-    property var categoryRows: mode === "subcategories" ? subcategories : shortcutRows.concat(categories)
+    readonly property var categoryRows: mode === "subcategories" ? subcategories : tubeMenu
     property var items: []
     property var streams: []
     readonly property bool browsingSeries: mode === "items"
@@ -34,7 +41,6 @@ FocusScope {
                                                    && String((items[0] || {}).mediaType || "").toLowerCase() === "show"
     readonly property bool browsingMovies: mode === "items" && items.length > 0
         && items[0].mediaType === "movie" && (items[0].type === "localFile" || items[0].type === "discovery")
-    readonly property bool useMovieShelf: browsingMovies && items.some(row => row.poster || row.seriesPoster)
     property bool movieDetails: false
     onBrowsingMoviesChanged: if (!browsingMovies) movieDetails = false
     readonly property bool localMovie: browsingMovies && preview.entry.type === "localFile"
@@ -86,23 +92,8 @@ FocusScope {
         list.positionViewAtIndex(list.currentIndex, ListView.Contain)
     }
 
-    function pageList(list, direction) {
-        if (!list || list.count <= 0) return
-        if (list === shelf.list) {
-            setListIndex(list, list.currentIndex + direction * shelf.columns)
-            return
-        }
-        var rowHeight = list === archive.list ? list.height/7 : chrome.row
-        var rows = Math.max(1, Math.floor(list.height / rowHeight) - 1)
-        setListIndex(list, list.currentIndex + direction * rows)
-    }
-
-    function activeItemList() {
-        return browsingSeries ? archive.list : useMovieShelf ? shelf.list : itemList
-    }
-
     // Resolve the real server category, including nested Local groups. Custom
-    // names without a recognizable TV category fall back to the regular menu.
+    // names without a recognizable TV category still open the library menu.
     function tvPath(rows) {
         for (let i = 0; i < rows.length; ++i) {
             const row = rows[i]
@@ -119,7 +110,7 @@ FocusScope {
     }
 
     function listState() {
-        return {categories, subcategories, categoryStack, currentGroupTitle, currentCategoryIndex,
+        return {sectionMenus, subcategories, categoryStack, currentGroupTitle, currentCategoryIndex,
                 currentSubcategoryIndex, itemStack, libraryRequest, items: libraryRequest ? [] : items,
                 currentCategoryTitle, currentItemIndex}
     }
@@ -143,16 +134,41 @@ FocusScope {
             statusText = "PAIR IN SETTINGS > TATER TUBE SERVER"
             return
         }
-        loadCategories()
+        showTubeMenu()
+        if (showShortcut) {
+            const libraryIndex = tubeMenu.findIndex(row => row.type === "library")
+            selectCategory(libraryIndex)
+        }
     }
 
-    function loadCategories() {
-        if (mode === "categories" || mode === "subcategories" ||
-                mode === "items" || mode === "search")
-            messageReturnMode = mode
+    function showTubeMenu() {
+        const selected = currentCategoryIndex
+        resetCategoryDrilldown()
+        mode = "categories"
+        setListIndex(categoryList, selected)
+    }
+
+    function showCatalogSection(section, rows) {
+        currentGroupTitle = section === "library" ? "Movies and TV Shows" : "Stream"
+        subcategories = rows
+        mode = "subcategories"
+        setListIndex(categoryList, 0)
+        if (showShortcut && section === "library") {
+            showShortcut = false
+            for (const index of tvPath(rows)) selectCategory(index)
+        }
+    }
+
+    function loadCatalogSection(section) {
+        if (sectionMenus[section]) {
+            showCatalogSection(section, sectionMenus[section])
+            return
+        }
+        messageReturnMode = "categories"
+        pendingSection = section
         mode = "loading"
-        statusText = "LOADING CATEGORIES..."
-        usenetBackend.load_categories()
+        statusText = section === "library" ? "LOADING LIBRARIES..." : "LOADING STREAM..."
+        usenetBackend.load_categories(section === "library")
     }
 
     function showSearch() {
@@ -397,6 +413,14 @@ FocusScope {
     function selectCategory(index) {
         if (index < 0 || index >= categoryRows.length) return
         var row = categoryRows[index] || ({})
+        if (mode === "categories") {
+            currentCategoryIndex = index
+            resetCategoryDrilldown()
+        }
+        if (row.type === "library" || row.type === "stream") {
+            loadCatalogSection(row.type)
+            return
+        }
         if (row.type === "tubeTv" || row.type === "localTvMenu") {
             if (mode === "subcategories") currentSubcategoryIndex = index
             else currentCategoryIndex = index
@@ -447,8 +471,7 @@ FocusScope {
             setListIndex(categoryList, currentSubcategoryIndex)
             return
         }
-        mode = "categories"
-        setListIndex(categoryList, currentCategoryIndex)
+        showTubeMenu()
     }
 
     function returnFromMessage() {
@@ -460,7 +483,7 @@ FocusScope {
         }
         if (targetMode === "items" && items.length > 0) {
             mode = "items"
-            setListIndex(activeItemList(), currentItemIndex)
+            setListIndex(itemList, currentItemIndex)
             return
         }
         if (targetMode === "subcategories" && subcategories.length > 0) {
@@ -468,15 +491,17 @@ FocusScope {
             setListIndex(categoryList, currentSubcategoryIndex)
             return
         }
-        if (targetMode === "categories" &&
-                (categories.length > 0 || shortcutRows.length > 0)) {
-            mode = "categories"
-            setListIndex(categoryList, currentCategoryIndex)
+        if (!usenetBackend.get_setup_status().configured) {
+            goBack()
+            return
+        }
+        if (targetMode === "categories") {
+            showTubeMenu()
             return
         }
         if (items.length > 0) {
             mode = "items"
-            setListIndex(activeItemList(), currentItemIndex)
+            setListIndex(itemList, currentItemIndex)
             return
         }
         if (subcategories.length > 0) {
@@ -484,12 +509,7 @@ FocusScope {
             setListIndex(categoryList, currentSubcategoryIndex)
             return
         }
-        if (categories.length > 0 || shortcutRows.length > 0) {
-            mode = "categories"
-            setListIndex(categoryList, currentCategoryIndex)
-            return
-        }
-        goBack()
+        showTubeMenu()
     }
 
     function resetCategoryDrilldown() {
@@ -681,42 +701,21 @@ FocusScope {
             libraryRequest = previous.request
             items = previous.rows || []
             mode = "items"
-            setListIndex(activeItemList(), previous.index || 0)
+            setListIndex(itemList, previous.index || 0)
             return
         }
         returnToCategoryMenu()
     }
 
-    function rowsWithLocalContinueWatching(rows) {
-        var next = []
-        for (var i = 0; i < (rows || []).length; i++) {
-            var row = Object.assign({}, rows[i] || ({}))
-            if (row.type === "localRoot") {
-                var children = (row.children || []).slice()
-                var hasContinue = false
-                for (var c = 0; c < children.length; c++) {
-                    if ((children[c] || ({})).type === "continue") {
-                        hasContinue = true
-                        break
-                    }
-                }
-                if (!hasContinue) {
-                    children.unshift({
-                        type: "continue",
-                        title: "CONTINUE WATCHING",
-                        detail: "LOCAL",
-                        fullTitle: "Local / Continue Watching"
-                    })
-                }
-                row.children = children
-                row.count = children.length
-            }
-            next.push(row)
-        }
-        return next
-    }
-
     Keys.onPressed: function(event) {
+        if (pendingSection && root.isBackKey(event.key)) {
+            pendingSection = ""
+            showShortcut = false
+            usenetBackend.cancel_category_load()
+            showTubeMenu()
+            event.accepted = true
+            return
+        }
         if (mode === "search") {
             if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
                 returnToCategoryMenu()
@@ -732,11 +731,7 @@ FocusScope {
             } else if (event.key === Qt.Key_Down) {
                 setListIndex(categoryList, categoryList.currentIndex + 1)
                 event.accepted = true
-            } else if (event.key === Qt.Key_Left || event.key === Qt.Key_PageUp) {
-                pageList(categoryList, -1)
-                event.accepted = true
-            } else if (event.key === Qt.Key_Right || event.key === Qt.Key_PageDown) {
-                pageList(categoryList, 1)
+            } else if (ListNavigation.page(categoryList, ListNavigation.direction(event.key), chrome.row)) {
                 event.accepted = true
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                 selectCategory(categoryList.currentIndex)
@@ -750,10 +745,8 @@ FocusScope {
                         currentGroupTitle = previous.title || "CATEGORY"
                         currentSubcategoryIndex = previous.index || 0
                         setListIndex(categoryList, currentSubcategoryIndex)
-                    } else {
-                        mode = "categories"
-                        setListIndex(categoryList, currentCategoryIndex)
-                    }
+                    } else
+                        showTubeMenu()
                 } else {
                     goBack()
                 }
@@ -763,7 +756,6 @@ FocusScope {
         }
 
         if (mode === "items") {
-            var activeList = activeItemList()
             if (movieDetails) {
                 event.accepted = true
                 if (root.isBackKey(event.key)) movieDetails = false
@@ -774,24 +766,17 @@ FocusScope {
             } else if (event.key === Qt.Key_X && (localMovie || resumeEpisode)) {
                 event.accepted = true
                 openLocal(resumeEpisode || preview.entry)
-            } else if (useMovieShelf && (event.key === Qt.Key_Left || event.key === Qt.Key_Right)) {
-                setListIndex(activeList, activeList.currentIndex + (event.key === Qt.Key_Left ? -1 : 1))
-                event.accepted = true
             } else if (event.key === Qt.Key_Up) {
-                setListIndex(activeList, activeList.currentIndex - 1)
+                setListIndex(itemList, itemList.currentIndex - 1)
                 event.accepted = true
             } else if (event.key === Qt.Key_Down) {
-                setListIndex(activeList, activeList.currentIndex + 1)
+                setListIndex(itemList, itemList.currentIndex + 1)
                 event.accepted = true
-            } else if (event.key === Qt.Key_Left || event.key === Qt.Key_PageUp) {
-                pageList(activeList, -1)
-                event.accepted = true
-            } else if (event.key === Qt.Key_Right || event.key === Qt.Key_PageDown) {
-                pageList(activeList, 1)
+            } else if (ListNavigation.page(itemList, ListNavigation.direction(event.key), chrome.row)) {
                 event.accepted = true
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                 if (localMovie) movieDetails = true
-                else selectItem(activeList.currentIndex)
+                else selectItem(itemList.currentIndex)
                 event.accepted = true
             } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
                 returnFromItems()
@@ -807,6 +792,8 @@ FocusScope {
             } else if (event.key === Qt.Key_Down) {
                 setListIndex(streamList, streamList.currentIndex + 1)
                 event.accepted = true
+            } else if (ListNavigation.page(streamList, ListNavigation.direction(event.key), chrome.row)) {
+                event.accepted = true
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                 currentStreamIndex = streamList.currentIndex
                 playStream(streams[currentStreamIndex],
@@ -818,7 +805,7 @@ FocusScope {
                 pendingPlaybackItem = ({})
                 nzbStreamResponseReady = false
                 mode = "items"
-                setListIndex(activeItemList(), currentItemIndex)
+                setListIndex(itemList, currentItemIndex)
                 event.accepted = true
             }
             return
@@ -865,11 +852,10 @@ FocusScope {
     }
 
     Component.onCompleted: {
-        usenetBackend.load_tater_bumper_settings()
         const previous = navParams.navListState
         if (previous && previous.items && usenetBackend.get_setup_status().configured) {
             showShortcut = false
-            categories = previous.categories
+            sectionMenus = previous.sectionMenus || ({})
             subcategories = previous.subcategories
             categoryStack = previous.categoryStack
             currentGroupTitle = previous.currentGroupTitle
@@ -886,12 +872,14 @@ FocusScope {
                 items = previous.items
                 mode = "items"
                 currentItemIndex = previous.currentItemIndex
-                setListIndex(activeItemList(), previous.currentItemIndex)
+                setListIndex(itemList, previous.currentItemIndex)
             }
         } else refresh()
     }
 
     Component.onDestruction: {
+        if (pendingSection)
+            usenetBackend.cancel_category_load()
         if (menuSoundPlayer)
             menuSoundPlayer.setContextActive("qml:usenet-stream", false)
         if (playbackStarted) {
@@ -931,21 +919,22 @@ FocusScope {
         target: usenetBackend
 
         function onCategoriesLoaded(rows) {
-            categories = rowsWithLocalContinueWatching(rows || [])
-            shortcutRows = []
-            resetCategoryDrilldown()
-            if (categories.length === 0 && shortcutRows.length === 0) {
+            const section = pendingSection
+            if (!section)
+                return
+            pendingSection = ""
+            const group = (rows || []).find(row => section === "library"
+                                                          ? row.type === "localRoot" : row.id === "stream")
+            const children = (group?.children || []).filter(row => row.type !== "continue")
+            if (children.length === 0) {
+                showShortcut = false
                 mode = "message"
-                statusText = "NO CATEGORIES FOUND"
+                statusText = section === "library" ? "NO MOVIE OR TV LIBRARIES FOUND"
+                                                   : "SET UP STREAM ON TATER TUBE SERVER"
                 return
             }
-            mode = "categories"
-            setListIndex(categoryList, currentCategoryIndex)
-            if (showShortcut) {
-                showShortcut = false
-                const path = tvPath(categoryRows)
-                for (const index of path) selectCategory(index)
-            }
+            sectionMenus[section] = children
+            showCatalogSection(section, children)
         }
 
         function onItemsLoaded(categoryTitle, rows) {
@@ -970,7 +959,7 @@ FocusScope {
             }
             mode = "items"
             currentItemIndex = Math.min(restoreItem, items.length-1)
-            setListIndex(activeItemList(), currentItemIndex)
+            setListIndex(itemList, currentItemIndex)
             restoreItem = 0
         }
 
@@ -996,6 +985,10 @@ FocusScope {
         }
 
         function onErrorOccurred(message) {
+            if (pendingSection) {
+                pendingSection = ""
+                showShortcut = false
+            }
             menuSoundSessionActive = false
             pendingRequestId = ""
             pendingPlaybackItem = ({})
@@ -1019,6 +1012,13 @@ FocusScope {
                 return
             if (key !== "tater_server_url" && key !== "tater_server_token")
                 return
+            sectionMenus = ({})
+            if (pendingSection) {
+                pendingSection = ""
+                showShortcut = false
+                usenetBackend.cancel_category_load()
+                refresh()
+            }
             if (mode === "message")
                 refresh()
         }
@@ -1190,8 +1190,7 @@ FocusScope {
                 Keys.onEnterPressed: searchField.openInputKeyboard()
                 Keys.onPressed: function(event) {
                     if (event.key === Qt.Key_Escape || event.key === Qt.Key_Back) {
-                        mode = "categories"
-                        setListIndex(categoryList, currentCategoryIndex)
+                        returnToCategoryMenu()
                         event.accepted = true
                     }
                 }
@@ -1208,7 +1207,7 @@ FocusScope {
         focus: visible
         visible: ["categories","subcategories","items","streams"].includes(mode)
         title: browsingSeries ? "TV Shows" : moduleName
-        subtitle: mode === "streams" ? pendingTitle : mode === "items" ? (browsingSeries || useMovieShelf ? "" : currentCategoryTitle)
+        subtitle: mode === "streams" ? pendingTitle : mode === "items" && !browsingSeries ? currentCategoryTitle
                   : mode === "subcategories" ? currentGroupTitle : ""
         action: localMovie && !movieDetails ? "Details" : mode === "streams" ? "Play"
                 : mode === "items" && preview.entry.type === "localFile" ? (resumable ? "Resume" : "Play") : "Open"
@@ -1219,13 +1218,13 @@ FocusScope {
         id: preview
         frame: chrome
         active: itemList.visible && !movieDetails
+        list: itemList
         fraction: .43
-        readonly property var entry: items[currentItemIndex] || ({})
+        readonly property var entry: items[itemList.currentIndex] || ({})
         heading: entry.mediaType || moduleName
         title: entry.title || ""
         summary: entry.overview || entry.description || itemDetail(entry)
         picture: entry.poster || entry.episodeStill || entry.seriesPoster || ""
-        delayed: true
         progress: itemDurationMs(entry) ? itemViewOffsetMs(entry)/itemDurationMs(entry) : -1
     }
     ListView {
@@ -1245,7 +1244,7 @@ FocusScope {
             required property int index
             unit: chrome.unit; height: chrome.row
             label: modelData.title || "Category"
-            symbol: modelData.type === "continue" ? "play" : modelData.type === "localRoot" ? "local"
+            symbol: modelData.type === "continue" ? "play" : modelData.type === "library" ? "local"
                     : modelData.children ? "list" : "tube"
             band: index%2 === 0
             detail: modelData.count ? modelData.count + (modelData.count === 1 ? " category" : " categories") : modelData.detail || ""
@@ -1253,50 +1252,31 @@ FocusScope {
             arrow: true
         }
     }
-    SeriesArchive {
-        id: archive
-        visible: browsingSeries
-        frame: chrome; rows: usenetRoot.items
-    }
-    MovieShelf {
-        id: shelf
-        visible: useMovieShelf
-        opacity: movieDetails ? 0 : 1
-        frame: chrome; rows: usenetRoot.items
-        heading: currentCategoryTitle || "Movies"
-        title: preview.entry.title || ""
+    MovieDetails {
+        visible: localMovie && movieDetails
+        frame: chrome; entry: preview.entry
         metadata: [preview.entry.year, preview.entry.durationDisplay, preview.entry.genre,
                    preview.entry.sizeText || preview.entry.date, itemViewOffsetMs(preview.entry) > 0 ? "Resume" : ""]
                     .filter(Boolean).join(" • ")
         progress: preview.progress
     }
-    MovieDetails {
-        visible: localMovie && movieDetails
-        frame: chrome; entry: preview.entry
-        metadata: shelf.metadata; progress: preview.progress
-    }
-    Connections {
-        target: usenetRoot.activeItemList()
-        function onCurrentIndexChanged() {
-            const index = usenetRoot.activeItemList().currentIndex
-            if (mode === "items" && index >= 0) currentItemIndex = index
-        }
-    }
     ListView {
         id: itemList
         objectName: "tubeItems"
-        visible: mode === "items" && !browsingSeries && !useMovieShelf
+        visible: mode === "items"
         opacity: movieDetails ? 0 : 1
         model: visible ? items : []
         x: chrome.inset; y: chrome.bodyTop
         width: preview.listWidth; height: chrome.space
         clip: true
+        onCurrentIndexChanged: if (mode === "items" && currentIndex >= 0) currentItemIndex = currentIndex
         delegate: RetroRow {
             required property var modelData
             required property int index
             unit: chrome.unit; height: chrome.row
             label: modelData.title || "Item"
-            detail: usenetRoot.itemDetail(modelData) || modelData.durationDisplay || ""
+            detail: usenetRoot.itemDetail(modelData) || (browsingSeries ? "Series" : modelData.durationDisplay || "")
+            arrow: browsingSeries
             progress: itemDurationMs(modelData) && itemViewOffsetMs(modelData) ? itemViewOffsetMs(modelData)/itemDurationMs(modelData) : -1
             selected: itemList.currentIndex === index
             band: index%2 === 0

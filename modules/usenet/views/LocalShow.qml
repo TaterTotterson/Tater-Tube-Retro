@@ -31,10 +31,6 @@ FocusScope {
         return false;
     }
 
-    function activeList() {
-        return rowsAreSeries ? archive.list : childList;
-    }
-
     function numericValue(value, fallback) {
         var number = Number(value);
         return isFinite(number) ? number : (fallback || 0);
@@ -45,7 +41,7 @@ FocusScope {
     }
 
     readonly property var quickEpisode: {
-        if (rowsAreSeries) return (rows[archive.list.currentIndex] || {}).resumeItem || null
+        if (rowsAreSeries) return (rows[childList.currentIndex] || {}).resumeItem || null
         if (rowsAreEpisodes) return rows.find(hasResume) || rows[0]
         return item.resumeItem || null
     }
@@ -60,7 +56,7 @@ FocusScope {
             item: episode,
             title: episode.title || "EPISODE"
         }, {
-            currentIndex: activeList().currentIndex
+            currentIndex: childList.currentIndex
         });
     }
 
@@ -78,7 +74,7 @@ FocusScope {
                     item: row,
                     libraryName: libraryName
                 }, {
-                    currentIndex: activeList().currentIndex
+                    currentIndex: childList.currentIndex
                 });
                 return;
             }
@@ -87,7 +83,7 @@ FocusScope {
                 showTitle: item.title || "",
                 libraryName: libraryName
             }, {
-                currentIndex: activeList().currentIndex
+                currentIndex: childList.currentIndex
             });
             return;
         }
@@ -114,6 +110,8 @@ FocusScope {
         if (rows.length > 0) {
             if (rowsAreEpisodes)
                 parts.push(rows.length + (rows.length === 1 ? " EPISODE" : " EPISODES"));
+            else if (rowsAreSeries)
+                parts.push(rows.length + " SERIES");
             else
                 parts.push(rows.length + (rows.length === 1 ? " SEASON" : " SEASONS"));
         }
@@ -131,9 +129,8 @@ FocusScope {
             showRoot.errorText = showRoot.rows.length === 0 ? "NO SEASONS FOUND" : "";
             if (showRoot.rows.length > 0) {
                 var restore = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0;
-                var list = showRoot.activeList();
-                list.currentIndex = Math.min(restore, showRoot.rows.length - 1);
-                list.positionViewAtIndex(list.currentIndex, ListView.Contain);
+                childList.currentIndex = Math.min(restore, showRoot.rows.length - 1);
+                childList.positionViewAtIndex(childList.currentIndex, ListView.Contain);
             }
         }
 
@@ -152,39 +149,23 @@ FocusScope {
     focus: true
 
     Keys.onUpPressed: {
-        var list = activeList();
+        var list = childList;
         if (list.currentIndex > 0)
             list.currentIndex--;
     }
     Keys.onDownPressed: {
-        var list = activeList();
+        var list = childList;
         if (list.currentIndex < rows.length - 1)
             list.currentIndex++;
     }
-    Keys.onLeftPressed: {
-        var list = activeList();
-        if (list.count > 0) {
-            var rowHeight = rowsAreSeries ? list.height/7 : chrome.row;
-            var pageRows = Math.max(1, Math.floor(list.height / rowHeight) - 1);
-            list.currentIndex = Math.max(0, list.currentIndex - pageRows);
-            list.positionViewAtIndex(list.currentIndex, ListView.Contain);
-        }
-    }
-    Keys.onRightPressed: {
-        var list = activeList();
-        if (list.count > 0) {
-            var rowHeight = rowsAreSeries ? list.height/7 : chrome.row;
-            var pageRows = Math.max(1, Math.floor(list.height / rowHeight) - 1);
-            list.currentIndex = Math.min(list.count - 1, list.currentIndex + pageRows);
-            list.positionViewAtIndex(list.currentIndex, ListView.Contain);
-        }
-    }
-    Keys.onEnterPressed: openRow(rows[activeList().currentIndex])
+    Keys.onEnterPressed: openRow(rows[childList.currentIndex])
     Keys.onReturnPressed: {
-        openRow(rows[activeList().currentIndex]);
+        openRow(rows[childList.currentIndex]);
     }
     Keys.onPressed: function (event) {
-        if (event.key === Qt.Key_X && quickEpisode && quickEpisode.streamUrl) {
+        if (ListNavigation.page(childList, ListNavigation.direction(event.key), chrome.row)) {
+            event.accepted = true
+        } else if (event.key === Qt.Key_X && quickEpisode && quickEpisode.streamUrl) {
             event.accepted = true
             playEpisode(quickEpisode)
         } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
@@ -207,36 +188,31 @@ FocusScope {
 
     RetroFrame {
         id: chrome
-        title: rowsAreSeries ? item.title || "TV Shows" : "Series"
+        title: item.title || (rowsAreSeries ? "TV Shows" : "Series")
         subtitle: libraryName
         action: rowsAreEpisodes ? (hasResume(rows[childList.currentIndex]) ? "Resume" : "Play") : "Open"
         xAction: quickEpisode && quickEpisode.streamUrl ? (hasResume(quickEpisode) ? "Resume" : "Play first") : ""
         notice: isLoading ? "Loading..." : errorText
     }
-    SeriesArchive {
-        id: archive
-        visible: rowsAreSeries
-        frame: chrome; rows: showRoot.rows
-    }
-    MediaBanner {
-        id: banner
-        visible: !rowsAreSeries
+    SectionPanel {
+        id: preview
         frame: chrome
-        heading: "Series"
-        title: item.title || ""
-        summary: showSubtitle()
-        action: chrome.xAction ? chrome.xAction + " " + (quickEpisode.title || "") : ""
-        picture: item.backdrop || item.seriesPoster || item.poster || ""
-        fit: !item.backdrop
-        column: rowsAreEpisodes ? "Episode title" : "Seasons"
-        status: "Status"
+        list: childList
+        active: !isLoading && childList.count > 0
+        readonly property var entry: rows[childList.currentIndex] || ({})
+        readonly property url poster: entry.episodeStill || entry.seasonPoster || entry.poster || entry.seriesPoster
+                                       || (rowsAreSeries ? "" : item.seriesPoster || item.poster || "")
+        heading: rowsAreEpisodes ? "Episode" : rowsAreSeries ? "Series" : "Season"
+        title: entry.title || ""
+        summary: entry.overview || entry.description || showSubtitle()
+        picture: poster.toString() || entry.backdrop || (rowsAreSeries ? "" : item.backdrop || "")
+        fit: !!poster.toString() && !entry.episodeStill
     }
     ListView {
         id: childList
-        visible: !rowsAreSeries
-        x: chrome.inset; y: banner.y+banner.height
-        width: chrome.span; height: chrome.space-banner.height
-        model: visible ? rows : []
+        x: chrome.inset; y: chrome.bodyTop
+        width: preview.listWidth; height: chrome.space
+        model: rows
         clip: true
         delegate: ProgramRow {
             unit: chrome.unit; height: chrome.row

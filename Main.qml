@@ -228,28 +228,7 @@ Window {
     }
 
     function pageView(view, direction) {
-        if (!view || view.count === undefined || view.count <= 0
-                || view.currentIndex === undefined
-                || typeof view.positionViewAtIndex !== "function")
-            return false
-
-        var itemHeight = view.currentItem && view.currentItem.height > 0
-                ? view.currentItem.height : root.sh * 0.0583333
-        var visibleRows = Math.max(1, Math.floor(view.height / itemHeight))
-        var step = Math.max(1, visibleRows - 1)
-        var isGrid = view.cellWidth !== undefined && view.cellWidth > 0
-                && view.cellHeight !== undefined && view.cellHeight > 0
-        if (isGrid) {
-            visibleRows = Math.max(1, Math.floor(view.height / view.cellHeight))
-            var visibleColumns = Math.max(1, Math.floor(view.width / view.cellWidth))
-            step = Math.max(1, visibleRows - 1) * visibleColumns
-        }
-
-        var next = Math.max(0, Math.min(view.count - 1,
-                                        view.currentIndex + direction * step))
-        view.currentIndex = next
-        view.positionViewAtIndex(next, isGrid ? GridView.Contain : ListView.Contain)
-        return true
+        return ListNavigation.page(view, direction, root.menuRowHeight)
     }
 
     function pageFocusedView(direction) {
@@ -323,13 +302,8 @@ Window {
         var p = (period === "PM") ? "PM" : "AM"
         var hour24 = hour % 12
         if (p === "PM") hour24 += 12
-        var minutes = hour24 * 60 + min
-        var setAt = Date.now()
-        vcrClockBaseMinutes = minutes
-        vcrClockSetAtMs = setAt
-        vcrClockTick++
-        appCore.save_setting("", "vcr_clock_minutes", minutes)
-        appCore.save_setting("", "vcr_clock_set_at_ms", setAt)
+        appCore.save_app_settings({ vcr_clock_minutes: hour24 * 60 + min,
+                                    vcr_clock_set_at_ms: Date.now() })
     }
 
     function sleepTimerMinutes(mode) {
@@ -350,11 +324,8 @@ Window {
 
     function setSleepTimerMode(mode) {
         var minutes = sleepTimerMinutes(mode)
-        sleepTimerMode = minutes > 0 ? mode : "Off"
-        sleepTimerEndMs = minutes > 0 ? Date.now() + minutes * 60000 : 0
-        appCore.save_setting("", "sleep_timer_mode", sleepTimerMode)
-        appCore.save_setting("", "sleep_timer_end_ms", sleepTimerEndMs)
-        checkSleepTimer()
+        appCore.save_app_settings({ sleep_timer_mode: minutes > 0 ? mode : "Off",
+                                    sleep_timer_end_ms: minutes > 0 ? Date.now() + minutes * 60000 : 0 })
     }
 
     function checkSleepTimer() {
@@ -366,12 +337,13 @@ Window {
 
         var remaining = Math.ceil((sleepTimerEndMs - Date.now()) / 1000)
         sleepTimerRemainingSeconds = remaining
-        if (remaining <= 0) {
-            if (deviceSettingsBackend.supervised) {
-                if (!deviceSettingsBackend.busy && deviceSettingsBackend.request("suspend", {}))
-                    setSleepTimer("Off")
-            } else Qt.quit()
-        }
+        if (remaining > 0) return
+
+        var supervised = deviceSettingsBackend && deviceSettingsBackend.supervised
+        if (supervised && (deviceSettingsBackend.busy || !deviceSettingsBackend.request("suspend", {})))
+            return
+        setSleepTimerMode("Off")
+        if (!supervised) Qt.quit()
     }
 
     Component.onCompleted: {
@@ -399,7 +371,11 @@ Window {
         root.offAirHighlightColor = savedOffAirHighlight
         loadThemeLighting(cfg)
         loadVcrClock(cfg)
-        loadSleepTimer(cfg)
+        var savedTimerEnd = Number((cfg.app || {}).sleep_timer_end_ms || 0)
+        if (savedTimerEnd > 0 && savedTimerEnd <= Date.now())
+            setSleepTimerMode("Off")
+        else
+            loadSleepTimer(cfg)
 
         // Handheld and Pi firmware already display the boot artwork.
         if (appCore.steamBuild || Qt.platform.os === "osx")
@@ -514,11 +490,7 @@ Window {
 
         Keys.priority: Keys.AfterItem
         Keys.onPressed: function(event) {
-            var direction = 0
-            if (event.key === Qt.Key_Left || event.key === Qt.Key_PageUp)
-                direction = -1
-            else if (event.key === Qt.Key_Right || event.key === Qt.Key_PageDown)
-                direction = 1
+            const direction = ListNavigation.direction(event.key)
             if (direction !== 0 && root.pageFocusedView(direction))
                 event.accepted = true
         }

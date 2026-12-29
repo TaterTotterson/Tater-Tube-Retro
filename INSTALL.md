@@ -1,7 +1,9 @@
 # Install Tater Tube on Raspberry Pi
 
-For other devices, see [muOS handheld setup](HANDHELDS.md#install-and-update)
-or [Steam Deck and Linux setup](docs/STEAM-DECK-INSTALL.md).
+For other devices, see [muOS handheld setup](HANDHELDS.md#install-and-update),
+[Steam Deck and Linux setup](docs/STEAM-DECK-INSTALL.md),
+[original Xbox setup](platforms/xbox/README.md#get-started), or
+[Xbox 360 setup](platforms/xbox360/README.md#get-started).
 
 The release images are built for:
 
@@ -125,17 +127,16 @@ sudo systemctl start 240mp
 3. In Retro's first-run setup or **Settings → Tater Tube Server**, enter the
    server address with its port, then the six-digit code. Choose **Pair now**.
 
-The Tube, Tape Deck, Game Center, Public Access and Tater's Picks share this pairing.
-If you choose **Set up later**, you can still use Over The Air and PC Link.
+The Tube, Tape Deck, Game Center, Public Access, Over The Air and Tater's Picks share this pairing.
+If you choose **Set up later**, you can still use PC Link.
 
 ## Over The Air Setup
 
-1. Connect the HDHomeRun tuner to the same network as the Raspberry Pi.
-2. Open Settings, then Over The Air.
-3. Enter the HDHomeRun IP address.
-4. Open the Over The Air module.
+1. Connect the HDHomeRun to the same network as Tater Tube Server.
+2. Open **Over The Air** in the server dashboard. Leave the address blank for automatic discovery, or enter the tuner’s LAN IP and save.
+3. Open **Over The Air** on a paired Retro device and choose a station.
 
-The OTA module connects directly to the HDHomeRun and opens into TV playback without a guide screen. Up/down changes channels while video is playing.
+Retro devices watching the same station share one tuner. The server releases it when the last viewer leaves.
 
 ## Public Access Setup
 

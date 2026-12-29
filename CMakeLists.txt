@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(TaterTube VERSION 2.0.3 LANGUAGES CXX)
+project(TaterTube VERSION 2.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -116,12 +116,6 @@ if(BUILD_TESTING)
         add_test(NAME tube-tv-mode COMMAND tube-tv-mode-test)
         set_tests_properties(tube-tv-mode PROPERTIES ENVIRONMENT
             "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QSG_RENDER_LOOP=basic")
-        add_executable(hdhomerun-discovery-test tests/HdHomeRunDiscoveryTest.cpp
-            src/network/HdHomeRunDiscovery.h)
-        target_include_directories(hdhomerun-discovery-test PRIVATE src)
-        target_link_libraries(hdhomerun-discovery-test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
-        add_test(NAME hdhomerun-discovery COMMAND hdhomerun-discovery-test)
-
         if(UNIX)
             add_executable(youtube-playlist-test
                 tests/YouTubePlaylistTest.cpp
@@ -195,7 +189,6 @@ add_executable(240mp
     src/platform/DeviceSettingsBackend.h
     src/platform/SystemToolsBackend.cpp
     src/platform/SystemToolsBackend.h
-    src/network/HdHomeRunDiscovery.h
     src/AppCore.cpp ${STEAM_UPDATE_SOURCE}
     src/modules/retro/RomCache.cpp
     src/modules/retro/GamePortCatalog.cpp

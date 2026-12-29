@@ -1,0 +1,18 @@
+--- a/src/display.c
++++ b/src/display.c
+@@ -205,6 +205,15 @@ bool xsdk_display_plan(uint32_t width, uint32_t height, uint32_t pitch, DisplaySize *size)
+ 	size->pitch = pitch;
+ 	size->width = width;
+ 	size->height = height;
+ 	plan_values(width, height, size->scaler);
++	if (width == 852 && height == 480) {
++		// Diagnostic: keep the 720p viewport/line counter while XAM's Guide surface is shown.
++		size->scaler[VIEWPORT_SIZE] = new_scaler[VIEWPORT_SIZE];
++		static bool guide_viewport_logged;
++		if (!guide_viewport_logged) {
++			guide_viewport_logged = true;
++			xsdk_log_write("display: diagnostic holding 720p viewport for Guide surface");
++		}
++	}
+ 	return true;
+ }

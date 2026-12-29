@@ -8,6 +8,7 @@ RetroText RetroText.qml
 PixelIcon PixelIcon.qml
 RetroFrame RetroFrame.qml
 RetroRow RetroRow.qml
+ListNavigation 1.0 ListNavigation.js
 SectionArt SectionArt.qml
 SectionPanel SectionPanel.qml
 MediaBanner MediaBanner.qml

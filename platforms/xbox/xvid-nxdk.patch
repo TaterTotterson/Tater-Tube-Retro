@@ -1,0 +1,54 @@
+--- a/src/portab.h
++++ b/src/portab.h
+@@ -46,7 +46,7 @@
+   | For MSVC
+  *---------------------------------------------------------------------------*/
+ 
+-#if defined(_MSC_VER) || defined (__WATCOMC__)
++#if !defined(NXDK) && (defined(_MSC_VER) || defined (__WATCOMC__))
+ #    define int8_t   char
+ #    define uint8_t  unsigned char
+ #    define int16_t  short
+@@ -79,6 +79,9 @@
+ # define pthread_join(t,s)		{ WaitForSingleObject(t,INFINITE); \
+ 									CloseHandle(t); } 
+ # define sched_yield()			Sleep(0);
++#ifdef NXDK
++static __inline int pthread_num_processors_np(void) { return 1; }
++#else
+ static __inline int pthread_num_processors_np() 
+ {
+ 	DWORD p_aff, s_aff, r = 0;
+@@ -86,6 +89,7 @@
+ 	for(; p_aff != 0; p_aff>>=1) r += p_aff&1;
+ 	return r;
+ }
++#endif
+ 
+ #elif defined(__amigaos4__)
+ 
+--- a/src/xvid.c
++++ b/src/xvid.c
+@@ -703,7 +703,9 @@
+ 	info->cpu_flags = detect_cpu_flags();
+ 	info->num_threads = 0; /* single-thread */
+ 
+-#if defined(_WIN32)
++#if defined(NXDK)
++  info->num_threads = 1;
++#elif defined(_WIN32)
+ 
+   {
+ 	SYSTEM_INFO siSysInfo;
+--- a/src/decoder.c
++++ b/src/decoder.c
+@@ -68,6 +68,9 @@
+ static int
+ decoder_resize(DECODER * dec)
+ {
++	if (dec->width != 720 || dec->height != 480)
++		return XVID_ERR_FORMAT;
++
+ 	/* free existing */
+ 	image_destroy(&dec->cur, dec->edged_width, dec->edged_height);
+ 	image_destroy(&dec->refn[0], dec->edged_width, dec->edged_height);

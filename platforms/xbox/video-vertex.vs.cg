@@ -1,0 +1,15 @@
+struct Input {
+    float4 position : POSITION;
+    float2 texcoord : TEXCOORD0;
+};
+struct Output {
+    float4 position : POSITION;
+    float2 texcoord : TEXCOORD0;
+};
+
+Output main(Input input) {
+    Output output;
+    output.position = input.position;
+    output.texcoord = input.texcoord;
+    return output;
+}

@@ -100,7 +100,8 @@ def stage(config, directory, group, output):
 
 
 def collect(config, reports, output, root=release.ROOT):
-    expected_groups = {'tarball-linux-arm64', 'steam-linux-x86_64', *('pi-image-' + p for p in config['pi_profiles']),
+    expected_groups = {'tarball-linux-arm64', 'steam-linux-x86_64', 'xbox-original', 'xbox360',
+                       *('pi-image-' + p for p in config['pi_profiles']),
                        *('handheld-' + p['id'] for p in config['handhelds'])}
     groups, files, documents = {}, {}, {}
     for path in reports.rglob('inventory.json'):
@@ -128,10 +129,25 @@ def collect(config, reports, output, root=release.ROOT):
     app = files[app_name]
     manifest = {**config['pi_manifest'], 'binary_sha256': app['sha256'], 'binary_bytes': app['bytes']}
     release.write_json(assets / 'update-manifest.json', manifest)
-    if 'steam-update-manifest.json' in files or 'update-manifest.json' in files:
-        raise ValueError('Only the publisher may generate the Steam and Pi manifests')
+    if files.keys() & {'steam-update-manifest.json', 'update-manifest.json', 'xbox-update-manifest.json'}:
+        raise ValueError('Only the publisher may generate the Steam, Pi, and Xbox manifests')
     release.write_steam_manifest(config, assets, groups['steam-linux-x86_64']['assets'])
     downloads = [('Raspberry Pi app / OTA', app_name), *release.steam_downloads(config)]
+    xbox_name = f'Tater-Tube-Retro-{config["tag"]}-xbox'
+    xbox_binary, xbox_zip = xbox_name + '.xbe', xbox_name + '.zip'
+    if {item['name'] for item in groups['xbox-original']['assets']} != {xbox_binary, xbox_zip}:
+        raise ValueError('Missing or mismatched Xbox release assets')
+    release.write_json(assets / 'xbox-update-manifest.json', {
+        'target': 'xbox-original',
+        'app_version': config['version'],
+        'binary_sha256': files[xbox_binary]['sha256'],
+        'binary_bytes': files[xbox_binary]['bytes'],
+    })
+    downloads.append(('Original Xbox installer with Sunshine PC Link', xbox_zip))
+    xbox360_zip = f'Tater-Tube-Retro-{config["tag"]}-xbox360.zip'
+    if {item['name'] for item in groups['xbox360']['assets']} != {xbox360_zip}:
+        raise ValueError('Missing or mismatched Xbox 360 installer')
+    downloads.append(('Xbox 360 installer with MoonX360', xbox360_zip))
     for profile in config['pi_profiles']:
         images = [p['name'] for p in groups['pi-image-' + profile]['assets']
                   if p['name'].endswith(('.img.xz', '.parts.json'))]
@@ -198,6 +214,7 @@ def collect(config, reports, output, root=release.ROOT):
             notes += ''.join(f'- [{part["filename"]}]({base}{part["filename"]})\n' for part in value['parts']) + '\n'
     notes += 'OTA: **Settings → System → Check For Updates**. OTA packages update Tater and its private runtimes; '
     notes += 'they preserve the base OS and require the matching device image. Stable feeds advance after every build succeeds.\n\n'
+    notes += 'On the original Xbox, open **Settings → Software Update**. For a first install, copy the contents of the Xbox ZIP to your app folder.\n\n'
     notes += f'[SHA-256 checksums]({base}SHA256SUMS.txt) cover all downloads.\n'
     previous = subprocess.run(['git', 'describe', '--tags', '--abbrev=0', config['tag'] + '^'], cwd=root, capture_output=True, text=True)
     old_tag = previous.stdout.strip() if previous.returncode == 0 else ''

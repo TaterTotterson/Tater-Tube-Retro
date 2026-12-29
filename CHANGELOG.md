@@ -1,5 +1,33 @@
 # Changes
 
+## 2.1.0 — December 28, 2026
+
+- **Original Xbox and Xbox 360:** Retro now has dedicated dashboards with
+  movies, shows, music, Game Center, Over The Air, PC Link and Tater’s Picks.
+  Both have a sunset boot logo, matching list controls and a cassette Tape
+  Deck. Picks shows Watch and Play artwork cards with narration; browsing
+  and launching remain responsive while Tater speaks.
+- **Original Xbox:** Download & Play extracts compatible ISO, XISO, Stellar
+  CSO, CCI and TPAK disc images into HDD ready games. The installer resumes
+  downloads, verifies files and manages space on E:, F: and G:. The release
+  includes empty emulator folders and the official Sunshine client for PC Link.
+- **Xbox 360:** Download & Install handles complete GoD and Arcade packages
+  from the server, including packed TPAKs, and finds games already installed
+  on HDD or USB. Indie games use the XNA launcher. ROMs open in a user
+  supplied Salvia installation. The release includes MoonX360 for PC Link.
+- **Xbox 360 Guide:** The Tater Tube Guide shows temperatures, recent and
+  installed games, ROMs and apps. Its file browser sorts folders before files
+  and can launch XEX apps. Its selected rows follow Retro’s highlight color.
+  The display compositor also lets Guide open after a cold boot into Retro.
+- **Raspberry Pi, handhelds, Steam Deck and Linux PCs:** Lists fill the screen
+  and use consistent page controls. The Tube groups live channels, libraries,
+  recently added titles and streams. Over The Air uses the paired server’s
+  lineup and playback endpoints. The VCR clock and sleep timer settings now
+  persist across restarts.
+- Release publishing now checks every configured Pi and handheld image and
+  OTA package, the Linux and Steam builds, and both Xbox installers before
+  making the release public or advancing stable update feeds.
+
 ## 2.0.3 — December 19, 2026
 
 - The Sunset Arcade skyline is back on the startup screen across all

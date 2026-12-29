@@ -4,6 +4,7 @@ Rectangle {
     id: panel
     required property var frame
     property bool active: true
+    property ListView list
     readonly property real listWidth: frame.span - (visible ? width + frame.gap : 0)
     visible: active && (frame.home || artwork.ready)
     property string section: "tube"
@@ -11,7 +12,7 @@ Rectangle {
     property string title
     property string summary
     property url picture
-    property bool delayed: false
+    property bool delayed: !frame.home
     property bool fit: true
     property real fraction: .48
     property real progress: -1
@@ -22,7 +23,8 @@ Rectangle {
     color: root.currentTheme === "Off Air" ? "#222127" : Qt.tint(root.surfaceColor,"#1f98939d")
     SectionArt {
         id: artwork
-        active: panel.active && panel.frame.visible
+        active: panel.active && panel.frame.visible && (!panel.list || !panel.list.moving)
+        selection: panel.list ? panel.list.currentIndex : -1
         decorative: panel.frame.home
         anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
         height: Math.max(1,panel.height-copy.height-5*panel.u)

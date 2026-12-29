@@ -20,6 +20,7 @@ public:
                         const QString &port, const RomCache::Cancelled &cancel,
                         const RomCache::Progress &progress) const;
     QString artwork(const QString &art) const;
+    void reportPlayback(QNetworkAccessManager &manager, const QJsonObject &report) const;
     bool enqueue(const QString &id, const QString &key, const QVariant &value) const;
     QVariantMap activity(bool refresh = true) const;
     QString sync(const QVariantMap &session, bool upload) const;
@@ -28,6 +29,7 @@ public:
     static bool safePath(const QString &path);
 private:
     QByteArray token;
+    QNetworkRequest authenticatedRequest(const QString &route) const;
     struct Response {
         int status = 0;
         QByteArray bytes, revision, version;

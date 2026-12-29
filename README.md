@@ -4,9 +4,9 @@
 
 # Tater Tube Retro
 
-Turn your Raspberry Pi, handheld, Steam Deck, or Linux PC into a retro TV and
-game console. Tune in to a channel built from your own shows, play an album,
-or pick up a game where you left off.
+Turn your Raspberry Pi, handheld, Steam Deck, Linux PC, original Xbox, or Xbox
+360 into a retro TV and game console. Tune in to a channel built from your own
+shows, play an album, or pick up a game where you left off.
 
 **[Download the latest release](https://github.com/TaterTotterson/Tater-Tube-Retro/releases/latest)**
 · [Pair your server](#connect-your-media)
@@ -16,7 +16,7 @@ or pick up a game where you left off.
 
 **Retro** runs on your device. [Tater Tube Server](https://github.com/TaterTotterson/tater-tube-server#quick-start)
 runs on your computer or NAS and shares your movies, shows, music, games,
-and YouTube playlists. **Over The Air** and **PC Link** work without the server.
+YouTube playlists, and live broadcasts from your HDHomeRun. **PC Link** works without the server.
 
 > **Already using Tater?** [Read the 2.0 upgrade guide](#upgrading-to-20)
 > before updating. Most players can update directly from Settings.
@@ -24,8 +24,9 @@ and YouTube playlists. **Over The Air** and **PC Link** work without the server.
 ## Choose your device
 
 For a first install, open the [release page](https://github.com/TaterTotterson/Tater-Tube-Retro/releases)
-and look for **v2.0.0 or newer**. Pi and handheld images boot straight into
-Retro. Steam Deck and Linux use an installer.
+and look for **v2.1.0 or newer**. Pi and handheld images boot straight into
+Retro. Steam Deck and Linux use an installer. Xbox consoles use a folder you
+copy to their hard drive.
 
 | Your device | What to download | Setup |
 | --- | --- | --- |
@@ -34,6 +35,10 @@ Retro. Steam Deck and Linux use an installer.
 | Anbernic or TrimUI | The image for your exact model | [Match your handheld](HANDHELDS.md) |
 | Steam Deck | `Install-Tater-Tube.desktop` | [Steam Deck guide](docs/STEAM-DECK-INSTALL.md#steam-deck) |
 | Linux PC (x86_64) | `install-steam-deck.sh` | [Linux guide](docs/STEAM-DECK-INSTALL.md#linux-pc) |
+| Original Xbox with homebrew support | `...-xbox.zip` | [Original Xbox guide](platforms/xbox/README.md#get-started) |
+| Xbox 360 with homebrew support | `...-xbox360.zip` | [Xbox 360 guide](platforms/xbox360/README.md#get-started) |
+
+The console guides also cover emulator setup, software updates, and PC Link.
 
 ### Raspberry Pi and handhelds
 
@@ -73,6 +78,24 @@ Keep at least **4 GB free** during installation. Use your normal Linux account.
 - **Linux PC** — From your download folder, run
   `bash install-steam-deck.sh --no-add-to-steam`. Open **Tater Tube** from your
   applications menu. Omit `--no-add-to-steam` if you want a Steam shortcut.
+
+### Original Xbox and Xbox 360
+
+- **Original Xbox** — Copy the extracted `Tater-Tube-Retro-Xbox` folder to
+  `E:\apps`, or an apps folder on F: or G:, and launch `default.xbe`.
+  [Install your own Xbox emulators](platforms/xbox/README.md#install-emulators)
+  in the empty, named folders beside the launcher. The release includes the
+  Sunshine PC Link client.
+- **Xbox 360** — Copy the extracted `Tater-Tube-Retro-Xbox360` folder to
+  `Hdd1:/Apps` and launch `default.xex` from a homebrew dashboard. For ROMs,
+  [install Salvia separately](platforms/xbox360/README.md#play-roms-through-salvia)
+  at `Hdd1:/Apps/Salvia`. The release includes MoonX360 for PC Link.
+
+On either console, enter your server address and a pairing code on first
+launch. Add your own games and any required BIOS files; Retro downloads ROMs
+from your paired server when you select them in Game Center.
+On Xbox 360, the Guide also offers Recent, My Games, My Apps, and a file
+browser while a game is running.
 
 ## Connect your media
 
@@ -118,7 +141,7 @@ On the home screen, highlight **The Tube** and press **X** to jump to TV shows.
 | Move through menus | D-pad or stick |
 | Open an item | Confirm, usually **A**, or **Enter** |
 | Go back or open Settings from home | Back, usually **B**, or **Esc** |
-| Exit a game or cancel a game download | **Home** or the button shown on screen |
+| Exit a game or cancel a game download | The button shown on screen; console emulator shortcuts vary |
 | See your own button layout | **Settings → System → Quick Controls Guide** |
 
 - Startup is silent. Go to **Settings → Menu Sounds → Sound Pack** and
@@ -153,15 +176,21 @@ loading. Pick a game and the dial-up screen shows download speed and time
 remaining. You can play offline once the game, emulator, and any required BIOS
 are on your device.
 
-**Storage** — Open **Settings → System → Game Storage** to see usage, change the
-limit, or clear downloads. Auto uses up to half the drive, capped at **128 GB**.
-When space runs low, Retro removes the least recently played downloads first.
-Your saves and the originals on the server stay in place.
+**Game activity** — Devices that send live play updates, including the Xbox
+360 for supported console games, show the active game and elapsed time on the
+server dashboard. The original Xbox records a game launched from Retro as
+recently played; it cannot report live play time after the game takes over.
 
-**Switching devices** — With **Sync saves** enabled, save in the game, exit
-normally, and wait for **Syncing saves** to finish. Use in-game saves across
-devices. Save states need identical emulator builds. Paired players share
-favorites, recent games, and playtime.
+**Storage on Pi, handhelds, Steam Deck, and Linux** — Open **Settings → System →
+Game Storage** to see usage, change the limit, or clear downloads. Auto uses up
+to half the drive, capped at **128 GB**. When space runs low, Retro removes the
+least recently played downloads first. Your saves and the originals on the
+server stay in place. The console guides explain Xbox storage separately.
+
+**Switching devices** — On devices with **Sync saves**, save in the game, exit
+normally, and wait for **Syncing saves** to finish. Save states need identical
+emulator builds. Paired players share game history and favorites through the
+server.
 
 **D-pad or stick?** PlayStation and classic digital systems let you move with
 either by default. In **Game Center → Controls**, save a setting for a whole
@@ -188,8 +217,9 @@ see [Super Famicom MSU-1 setup](https://github.com/TaterTotterson/tater-tube-ser
 
 When recommendations are ready, **Tater's Picks** appears on the home screen.
 Press **Left** or **Right** to switch between **Watch** for movies and shows
-and **Play** for up to three games your device can run. Press **X** to hear
-the suggestions or **Y** for *Not for me*.
+and **Play** for games your device can run. On Pi and handhelds, press **X** to
+hear the suggestions or **Y** for *Not for me*. Xbox and Xbox 360 play Tater's
+voice when Picks opens, if narration is available.
 
 For personalized suggestions, link your server to [Tater](https://taterassistant.com)
 and install **Tater Tube Core**. Core uses your viewing and game history to
@@ -234,6 +264,15 @@ under the same Linux account. You can keep your Steam shortcut.
 Tater Tube started as a fork of
 [anthonycaccese/240-MP](https://github.com/anthonycaccese/240-MP). The handheld
 edition builds on [muOS](https://muos.dev) and its device support.
+
+The original Xbox app is built with [nxdk](https://github.com/XboxDev/nxdk)
+and bundles [Sunshine's Xbox client](https://github.com/SunshineStream/Sunshine-client)
+for PC Link. The Xbox 360 app is built with [xSDK](https://github.com/xenosworks/xsdk)
+and bundles [MoonX360](https://github.com/fransley2/MoonX360) for PC Link.
+Xbox 360 ROM play uses a separate installation of
+[Salvia](https://github.com/danibiker/Salvia). Original Xbox emulators are
+supplied by the user. Bundled components keep their own licenses and notices
+in the console release ZIPs.
 
 Tater Tube is licensed under the [GNU General Public License v3.0](LICENSE).
 The [Tater Trademark Policy](TRADEMARKS.md) covers the Tater name and logo.

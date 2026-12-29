@@ -74,7 +74,10 @@ FocusScope {
         }
     }
     Keys.onPressed: function(event) {
-        if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
+        if (ListNavigation.page(episodeList, ListNavigation.direction(event.key), chrome.row)) {
+            focusRow = 1
+            event.accepted = true
+        } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Back) {
             goBack()
             event.accepted = true
         }
@@ -113,26 +116,35 @@ FocusScope {
     readonly property bool inProgress: episodes.some(function(ep) { return ep.viewOffset > 0 })
     RetroFrame {
         id: chrome
-        title: "Episodes"; subtitle: libraryName
+        title: showTitle || "Episodes"; subtitle: [libraryName, item.title].filter(Boolean).join(" / ")
         action: focusRow ? "Open" : inProgress ? "Resume" : "Play"
         notice: isLoading ? "Loading..." : ""
     }
-    MediaBanner {
-        id: banner
+    SectionPanel {
+        id: preview
         frame: chrome; section: "vod"
+        list: episodeList
+        active: !isLoading
+        readonly property var entry: (focusRow ? episodes[episodeList.currentIndex] : item) || ({})
         heading: item.index === 0 ? "Specials" : item.index ? "Season " + item.index : item.title || "Season"
-        title: showTitle
+        title: focusRow ? entry.title || "" : showTitle
         summary: [item.originallyAvailableAt ? item.originallyAvailableAt.substring(0,4) : item.year,
                   episodes.length + (episodes.length === 1 ? " episode" : " episodes")].filter(Boolean).join(" • ")
-        selected: focusRow === 0; action: inProgress ? "Resume" : "Play"
-        picture: item.backdrop || item.poster || ""; fit: !item.backdrop
-        column: "Episode title"; status: "Status"
+        picture: entry.poster || entry.backdrop || item.poster || item.backdrop || ""
+        fit: !!(entry.poster || !entry.backdrop && item.poster)
+    }
+    RetroRow {
+        id: quickPlay
+        x: chrome.inset; y: chrome.bodyTop
+        unit: chrome.unit; height: chrome.row; width: preview.listWidth
+        selected: focusRow === 0; arrow: true; symbol: "play"
+        label: inProgress ? "Resume season" : "Play season"
     }
     ListView {
         id: episodeList
         model: episodes; clip: true
-        x: chrome.inset; y: banner.y+banner.height
-        width: chrome.span; height: chrome.space-banner.height
+        x: chrome.inset; y: quickPlay.y+quickPlay.height
+        width: preview.listWidth; height: chrome.space-quickPlay.height
         delegate: RetroRow {
             unit: chrome.unit; height: chrome.row
             selected: focusRow === 1 && episodeList.currentIndex === index

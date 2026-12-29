@@ -1,0 +1,95 @@
+diff --git a/include/xsdk/display.h b/include/xsdk/display.h
+--- a/include/xsdk/display.h
++++ b/include/xsdk/display.h
+@@ -18,6 +18,8 @@
+ 	XSDK_DISPLAY_720P,
+ 	// The kernel's own front buffer and scaling, 640x480 on the console tested.
+ 	XSDK_DISPLAY_KERNEL,
++	// Diagnostic: 864x480, scaled to a widescreen progressive output.
++	XSDK_DISPLAY_480P,
+ } XsdkDisplayMode;
+ 
+ // Takes the display and returns the front buffer's size; STATUS_NOT_SUPPORTED where there is none, as in Xenia.
+diff --git a/src/display.c b/src/display.c
+--- a/src/display.c
++++ b/src/display.c
+@@ -51,6 +51,8 @@
+ 	LUT_ALL_CHANNELS = 7,
+ 	WIDTH_720P = 1280,
+ 	HEIGHT_720P = 720,
++	WIDTH_480P = 864,
++	HEIGHT_480P = 480,
+ 	SCALE_ONE_LOG2 = 24,
+ 	// 2 taps each way through the built-in filter, the only setting that scaled whole (docs/HARDWARE.md).
+ 	TWO_TAPS = 0x101,
+@@ -93,6 +95,7 @@
+ 
+ static bool is_open;
+ static uint32_t mode_height;
++static uint32_t mode_width;
+ static Surface old_surface;
+ // Set while the title's front buffer is 1280x720 on the SDK's scaling rather than the kernel's.
+ static bool scaling;
+@@ -154,23 +157,26 @@
+ 	values[VERTICAL_PHASE] = phase(vertical);
+ }
+ 
+-// Plans 1280x720 filling the output.
+-static bool plan_scaler(void)
++// Plans the title front buffer filling a progressive output.
++static bool plan_scaler(uint32_t width, uint32_t height, bool diagnostic_480)
+ {
+ 	VIDEO_MODE video;
+ 	VdQueryVideoMode(&video);
+-	if (video.is_interlaced || !video.display_width || !video.display_height) {
+-		xsdk_log_write("display: the output is %ux%u, interlaced %u, which 1280x720 isn't tried on; the kernel's mode",
+-			(unsigned)video.display_width, (unsigned)video.display_height, (unsigned)video.is_interlaced);
++	if (video.is_interlaced || !video.display_width || !video.display_height ||
++		(diagnostic_480 && !video.is_widescreen)) {
++		xsdk_log_write("display: output %ux%u, interlaced %u, widescreen %u; the kernel mode",
++			(unsigned)video.display_width, (unsigned)video.display_height, (unsigned)video.is_interlaced,
++			(unsigned)video.is_widescreen);
+ 		return false;
+ 	}
+ 	for (uint32_t i = 0; i < SCALER_REGISTERS; i++)
+ 		old_scaler[i] = gpu_registers[scaler_registers[i]];
+ 	output_width = video.display_width;
+ 	output_height = video.display_height;
+-	letterboxed = !video.is_widescreen || letterbox_forced;
+-	plan_values(WIDTH_720P, HEIGHT_720P, new_scaler);
+-	xsdk_log_write("display: 1280x720 %s to the %ux%u output", new_scaler[SCALER_ENABLE] ? "scaled" : "shown 1:1",
++	letterboxed = !diagnostic_480 && (!video.is_widescreen || letterbox_forced);
++	plan_values(width, height, new_scaler);
++	xsdk_log_write("display: %ux%u %s to the %ux%u output", (unsigned)width, (unsigned)height,
++		new_scaler[SCALER_ENABLE] ? "scaled" : "shown 1:1",
+ 		(unsigned)video.display_width, (unsigned)video.display_height);
+ 	if (letterboxed)
+ 		xsdk_log_write("display: xsdk_present letterboxes its frames, as %s",
+@@ -229,10 +235,15 @@
+ 		.x_end = gpu_registers[D1GRPH_X_END],
+ 		.y_end = gpu_registers[D1GRPH_Y_END],
+ 	};
+-	scaling = mode == XSDK_DISPLAY_720P && plan_scaler();
++	const bool diagnostic_480 = mode == XSDK_DISPLAY_480P;
++	const uint32_t requested_width = diagnostic_480 ? WIDTH_480P : WIDTH_720P;
++	const uint32_t requested_height = diagnostic_480 ? HEIGHT_480P : HEIGHT_720P;
++	scaling = mode != XSDK_DISPLAY_KERNEL &&
++		plan_scaler(requested_width, requested_height, diagnostic_480);
+ 	scaler_applied = false;
+-	*width = scaling ? WIDTH_720P : viewport >> 16;
+-	*height = scaling ? HEIGHT_720P : viewport & 0xFFFF;
++	*width = scaling ? requested_width : viewport >> 16;
++	*height = scaling ? requested_height : viewport & 0xFFFF;
++	mode_width = *width;
+ 	mode_height = *height;
+ 	is_open = true;
+ 	return STATUS_SUCCESS;
+@@ -303,7 +314,7 @@
+ 	const Surface surface = { .address = address, .pitch = pitch_pixels, .x_end = pitch_pixels, .y_end = mode_height };
+ 	if (!scaling)
+ 		return apply(&surface);
+-	DisplaySize size = { .pitch = pitch_pixels, .width = WIDTH_720P, .height = mode_height };
++	DisplaySize size = { .pitch = pitch_pixels, .width = mode_width, .height = mode_height };
+ 	memcpy(size.scaler, new_scaler, sizeof size.scaler);
+ 	return xsdk_display_show_sized(address, &size);
+ }
