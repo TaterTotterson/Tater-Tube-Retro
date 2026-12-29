@@ -50,8 +50,14 @@ void FeatureSettingsTest::updateNotice()
     auto writeManifest = [&path](const QString &version) {
         QFile file(path);
         if (!file.open(QIODevice::WriteOnly)) return false;
+        const QString steamArchive = QStringLiteral(
+            "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/v%1/"
+            "Tater-Tube-Steam-v%1-linux-x86_64.tar.zst").arg(version);
         const QJsonObject manifest{{"version", "v" + version}, {"app_version", version},
-                                   {"source_archive", "https://example.test/update.tar.gz"}};
+                                   {"source_archive", "https://example.test/update.tar.gz"},
+                                   {"target", "linux-x86_64"},
+                                   {"binary_archive", steamArchive},
+                                   {"binary_sha256", QString(64, 'a')}};
         return file.write(QJsonDocument(manifest).toJson()) > 0;
     };
     QVERIFY(writeManifest(QStringLiteral("2.2.0")));
