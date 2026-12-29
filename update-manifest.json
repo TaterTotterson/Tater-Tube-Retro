@@ -1,17 +1,17 @@
 {
-  "version": "v2.1.0",
-  "app_version": "2.1.0",
+  "version": "v2.1.1",
+  "app_version": "2.1.1",
   "channel": "stable",
   "repo": "https://github.com/TaterTotterson/Tater-Tube-Retro",
   "manifest_url": "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/pi-stable/update-manifest.json",
-  "binary_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/v2.1.0/Tater-Tube-v2.1.0-linux-arm64.tar.gz",
-  "source_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/archive/refs/tags/v2.1.0.tar.gz",
+  "binary_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/v2.1.1/Tater-Tube-v2.1.1-linux-arm64.tar.gz",
+  "source_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/archive/refs/tags/v2.1.1.tar.gz",
   "notes": [
-    "Original Xbox and Xbox 360 now have their own Retro dashboards, with movies, TV, music, Game Center and Tater's Picks. The release ZIPs include PC Link companions and folders for your own emulators.",
-    "Xbox 360 adds a Tater Tube Guide with file browsing, installed games, recent games and apps. The Guide's row highlight follows your Retro color setting.",
-    "Across Raspberry Pi, handhelds, Steam Deck and Linux PCs, the full-width lists, page controls, Tube library menu and server-backed Over The Air screen make browsing more consistent.",
-    "Tater's Picks and Tape Deck improvements bring artwork, narration and smoother music playback to the console dashboards."
+    "All devices now check for updates in the background and show UPDATE beside the clock when a newer build is ready.",
+    "Original Xbox and Xbox 360 use Xvid video playback. Xbox adds smoother Tape Deck audio, clearer app volume, and a more reliable GitHub updater.",
+    "Xbox 360 adds in-app GitHub updates for Retro and its Guide plugin, a Guide version that follows the installed app, and automatic cleanup of older paused game downloads when space is needed.",
+    "The Xbox 360 release ZIP now includes Salvia for ROMs alongside MoonX360 for PC Link. Companion apps in an existing installation are updated by copying their folders from the ZIP."
   ],
-  "binary_sha256": "7be73e543b97375d3e075cd20c3a118d7032dab1814638b0d2fc15d5155624f1",
-  "binary_bytes": 192747911
+  "binary_sha256": "6c88462ec6bb6c2f149d79fb9242e6ea1a5c4de49ef7a234d9f8ac83b89d18a9",
+  "binary_bytes": 192754128
 }
