@@ -109,6 +109,34 @@ fi
 jobs=$(nproc)
 if (( jobs > 8 )); then jobs=8; fi
 if [[ ! -x toolchain/bin/powerpc-xsdk-elf-g++ ]]; then
+    # The pinned xSDK toolchain normally fetches these from ftp.gnu.org.
+    # Prefetch from independent GNU mirrors so a blocked origin does not
+    # prevent a tagged release. xSDK checks these same SHA-256 values again.
+    gnu_source() {
+        local archive=$1 path=$2 digest=$3 mirror target
+        target="toolchain-work/src/$archive"
+        mkdir -p toolchain-work/src
+        if [[ -f $target ]] && printf '%s  %s\n' "$digest" "$target" | sha256sum -c --quiet; then
+            return
+        fi
+        rm -f "$target"
+        for mirror in https://mirrors.kernel.org/gnu https://ftp.osuosl.org/pub/gnu; do
+            rm -f "$target.part"
+            if curl -fsSL --retry 2 --connect-timeout 15 --max-time 360 \
+                "$mirror/$path" -o "$target.part" &&
+                printf '%s  %s\n' "$digest" "$target.part" | sha256sum -c --quiet; then
+                mv "$target.part" "$target"
+                return
+            fi
+        done
+        rm -f "$target.part"
+        echo "Could not verify $archive from either GNU mirror" >&2
+        return 1
+    }
+    gnu_source binutils-2.47.tar.xz binutils/binutils-2.47.tar.xz \
+        154ab23b60070e8f27013c22977f1129425d67d1e8acd6e13010e617811e4cff
+    gnu_source gcc-15.3.0.tar.xz gcc/gcc-15.3.0/gcc-15.3.0.tar.xz \
+        fa59c1beef8995f27c4d71c1df227587189315d3e6faff1bb4306e61b0c530eb
     PREFIX=/xbox360/toolchain WORK=/xbox360/toolchain-work JOBS="$jobs" bash xsdk/tools/toolchain/build.sh
 fi
 make -C xsdk -j"$jobs" TOOLCHAIN=/xbox360/toolchain/bin/powerpc-xsdk-elf- build/libxsdk.a build/libxsdk_plugin.a build/host/libxsc.so
