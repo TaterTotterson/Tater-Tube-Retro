@@ -4,6 +4,7 @@
 #include "modules/retro/RetroBackend.h"
 #include "modules/usenet/UsenetBackend.h"
 #include "modules/youtube_playlist/YouTubePlaylistBackend.h"
+#include "platform/HandheldUpdate.h"
 #include <QFontDatabase>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -53,15 +54,36 @@ void FeatureSettingsTest::updateNotice()
         const QString steamArchive = QStringLiteral(
             "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/v%1/"
             "Tater-Tube-Steam-v%1-linux-x86_64.tar.zst").arg(version);
-        const QJsonObject manifest{{"version", "v" + version}, {"app_version", version},
-                                   {"source_archive", "https://example.test/update.tar.gz"},
-                                   {"target", "linux-x86_64"},
-                                   {"binary_archive", steamArchive},
-                                   {"binary_sha256", QString(64, 'a')}};
+        QJsonObject manifest{{"version", "v" + version}, {"app_version", version},
+                             {"source_archive", "https://example.test/update.tar.gz"},
+                             {"target", "linux-x86_64"},
+                             {"binary_archive", steamArchive},
+                             {"binary_sha256", QString(64, 'a')}};
+        if (RuntimePlatform::handheldBuild()) {
+            manifest["schema_version"] = 1;
+            manifest["target"] = QString::fromLatin1(HandheldUpdate::Target);
+            manifest["firmware"] = "2606.0_ANDROMEDA";
+            manifest["firmware_build"] = "db2a3bd0";
+            manifest["revision"] = 18;
+            manifest["archive_url"] = "https://example.org/app.muxapp";
+            manifest["archive_sha256"] = QString(64, 'a');
+            manifest["archive_bytes"] = 1000;
+            manifest["unpacked_bytes"] = 2000;
+        }
         return file.write(QJsonDocument(manifest).toJson()) > 0;
     };
     QVERIFY(writeManifest(QStringLiteral("2.2.0")));
-    AppCore core(temporary.path(), temporary.path());
+    QString appRoot = temporary.path();
+    if (RuntimePlatform::handheldBuild()) {
+        appRoot = temporary.filePath(QStringLiteral("app/usr/bin"));
+        QVERIFY(QDir().mkpath(appRoot));
+        QFile identity(temporary.filePath(QStringLiteral("build-info.json")));
+        QVERIFY(identity.open(QIODevice::WriteOnly));
+        const QJsonObject info{{"ota", QJsonObject{{"revision", 18}}}};
+        QVERIFY(identity.write(QJsonDocument(info).toJson()) > 0);
+        identity.close();
+    }
+    AppCore core(appRoot, temporary.path());
     QSignalSpy available(&core, &AppCore::updateAvailabilityChanged);
     QSignalSpy manual(&core, &AppCore::updateCheckFinished);
     auto *timer = core.findChild<QTimer *>(QStringLiteral("backgroundUpdateCheck"));

@@ -48,7 +48,9 @@ if(BUILD_TESTING)
             src/modules/retro/GameServer.cpp src/modules/retro/ServerGames.cpp
             src/modules/retro/RetroBackend.cpp src/modules/retro/RetroControls.cpp src/modules/retro/GamePortCatalog.cpp
             src/modules/retro/RomCache.cpp)
-        target_compile_definitions(feature-settings-test PRIVATE TATER_TUBE_TEST_APP_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
+        target_compile_definitions(feature-settings-test PRIVATE
+            TATER_TUBE_TEST_APP_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+            TATER_TUBE_TEST_LOCAL_UPDATE_MANIFEST=1)
         target_include_directories(feature-settings-test PRIVATE src ${Libdrm_INCLUDE_DIRS})
         target_link_libraries(feature-settings-test PRIVATE Qt6::Test Qt6::Quick Qt6::Network SDL2::SDL2
             Qt6::Concurrent ${Libdrm_LIBRARIES})

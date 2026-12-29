@@ -1816,7 +1816,13 @@ void AppCore::requestUpdateCheck(bool notify) {
     QUrl url(updateManifestUrl());
     QVariantMap result = getUpdateInfo();
 
-    if (!url.isValid() || url.scheme().isEmpty() || (handheldBuild() && url.scheme() != QLatin1String("https"))) {
+    // The local fixture is enabled only in the feature-settings test target.
+    bool testLocalManifest = false;
+#ifdef TATER_TUBE_TEST_LOCAL_UPDATE_MANIFEST
+    testLocalManifest = url.isLocalFile();
+#endif
+    if (!url.isValid() || url.scheme().isEmpty()
+        || (handheldBuild() && url.scheme() != QLatin1String("https") && !testLocalManifest)) {
         result["ok"] = false;
         result["status"] = "error";
         result["message"] = "UPDATE MANIFEST URL IS INVALID.";
