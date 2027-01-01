@@ -1,17 +1,17 @@
 {
-  "version": "v2.1.1",
-  "app_version": "2.1.1",
+  "version": "v2.2.0",
+  "app_version": "2.2.0",
   "channel": "stable",
   "repo": "https://github.com/TaterTotterson/Tater-Tube-Retro",
   "manifest_url": "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/pi-stable/update-manifest.json",
-  "binary_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/v2.1.1/Tater-Tube-v2.1.1-linux-arm64.tar.gz",
-  "source_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/archive/refs/tags/v2.1.1.tar.gz",
+  "binary_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/v2.2.0/Tater-Tube-v2.2.0-linux-arm64.tar.gz",
+  "source_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/archive/refs/tags/v2.2.0.tar.gz",
   "notes": [
-    "All devices now check for updates in the background and show UPDATE beside the clock when a newer build is ready.",
-    "Original Xbox and Xbox 360 use Xvid video playback. Xbox adds smoother Tape Deck audio, clearer app volume, and a more reliable GitHub updater.",
-    "Xbox 360 adds in-app GitHub updates for Retro and its Guide plugin, a Guide version that follows the installed app, and automatic cleanup of older paused game downloads when space is needed.",
-    "The Xbox 360 release ZIP now includes Salvia for ROMs alongside MoonX360 for PC Link. Companion apps in an existing installation are updated by copying their folders from the ZIP."
+    "Nintendo Switch joins Retro with movies, TV, music, Tater's Picks, Switch game and ROM installs, and Settings toggles for Game Activity, HOME replacement, and the boot logo. The Switch ZIP includes selected RetroArch cores.",
+    "Every device adds Sync Offline for selected movies, episodes, and games. Offline Library shows what is stored on the device; watch and play history sync after reconnecting.",
+    "Game launches show cover art, title, and progress across Pi, handheld, Steam Deck, Linux, Xbox, Xbox 360, and Switch.",
+    "Original Xbox puts Xbox Games first in Game Center and adds optional Live Game Reporting through Xbox Debug Monitor. Switch improves HOME handoffs, online and offline series and season artwork, offline video playback, Stream playback, and Over The Air audio sync."
   ],
-  "binary_sha256": "6c88462ec6bb6c2f149d79fb9242e6ea1a5c4de49ef7a234d9f8ac83b89d18a9",
-  "binary_bytes": 192754128
+  "binary_sha256": "c6de288e66660223ffeb21f7b91c2a9e03c18edfef07f5c2d158aae5f2c852d3",
+  "binary_bytes": 192819123
 }
