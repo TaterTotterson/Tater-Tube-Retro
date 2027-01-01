@@ -896,6 +896,8 @@ void draw(void)
             unsigned fg = on ? BG : INK;
             if (on)
                 rect(34, y, width, 31, ACCENT);
+            else if ((i - scroll) % 2 == 0)
+                rect(34, y, width, 31, PANEL);
             if (home || page->action == SETTINGS || page->action == GAMES)
                 icon(symbol(r->action), 43, y + 3, fg);
             else if (r->favorite)
