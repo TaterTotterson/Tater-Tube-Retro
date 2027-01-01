@@ -108,6 +108,9 @@ Choose **Disable Live Reporting** to remove the Tater extension and restart.
 Retro updates an installed Tater extension when its bundled version changes.
 Settings shows **Restart required** when an extension update needs to load.
 Game Center records launch activity on consoles where XBDM is unavailable.
+GitHub app updates include the extension in the XBE: if Live Game Reporting is
+enabled, Retro refreshes it on the next launch. If it is Off, updates leave it
+Off.
 
 ## HD display
 

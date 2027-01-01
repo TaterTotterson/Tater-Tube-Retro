@@ -101,7 +101,7 @@ def stage(config, directory, group, output):
 
 def collect(config, reports, output, root=release.ROOT):
     expected_groups = {'tarball-linux-arm64', 'steam-linux-x86_64', 'xbox-original', 'xbox360',
-                       'switch-boot-logo', 'switch',
+                       'switch',
                        *('pi-image-' + p for p in config['pi_profiles']),
                        *('handheld-' + p['id'] for p in config['handhelds'])}
     groups, files, documents = {}, {}, {}
@@ -170,12 +170,10 @@ def collect(config, reports, output, root=release.ROOT):
         'binary_bytes': files[switch_binary]['bytes'],
         'home_sha256': files[switch_home]['sha256'],
         'home_bytes': files[switch_home]['bytes'],
+        'archive_sha256': files[switch_zip]['sha256'],
+        'archive_bytes': files[switch_zip]['bytes'],
     })
     downloads.append(('Nintendo Switch installer with RetroArch cores', switch_zip))
-    switch_logo_zip = f'Tater-Tube-Retro-{config["tag"]}-switch-boot-logo.zip'
-    if {item['name'] for item in groups['switch-boot-logo']['assets']} != {switch_logo_zip}:
-        raise ValueError('Missing or mismatched Switch boot logo asset')
-    downloads.append(('Optional Switch boot logo', switch_logo_zip))
     for profile in config['pi_profiles']:
         images = [p['name'] for p in groups['pi-image-' + profile]['assets']
                   if p['name'].endswith(('.img.xz', '.parts.json'))]
@@ -245,7 +243,7 @@ def collect(config, reports, output, root=release.ROOT):
     notes += 'On the original Xbox, open **Settings → Software Update**. For a first install, copy the contents of the Xbox ZIP to your app folder.\n\n'
     notes += 'On Xbox 360, open **Settings → Software Update** to check GitHub. For a first install, copy the contents of the Xbox 360 ZIP to your app folder.\n\n'
     notes += 'On Switch, extract the Switch ZIP to the SD card root, then launch Retro from the homebrew menu. HOME replacement and game activity are optional; their setup steps are in the Switch guide.\n\n'
-    notes += 'The Switch boot logo ZIP is optional. Extract it to the Switch SD card root, then use Retro **Settings → Boot Logo** to enable it. Its manifest lists supported firmware build IDs.\n\n'
+    notes += 'The Switch ZIP includes optional Boot Logo, Game Activity, and Boot to Retro support. Enable them in Settings; future GitHub updates refresh enabled components automatically.\n\n'
     notes += f'[SHA-256 checksums]({base}SHA256SUMS.txt) cover all downloads.\n'
     previous = subprocess.run(['git', 'describe', '--tags', '--abbrev=0', config['tag'] + '^'], cwd=root, capture_output=True, text=True)
     old_tag = previous.stdout.strip() if previous.returncode == 0 else ''

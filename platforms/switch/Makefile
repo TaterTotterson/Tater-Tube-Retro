@@ -52,7 +52,8 @@ SOURCES		:=	source
 INCLUDES	:=	include
 APP_TITLE	:=	Tater Tube Retro
 APP_AUTHOR	:=	Tater Tube
-APP_VERSION	:=	2.2.0
+APP_VERSION	:=	2.2.1
+ICON		:=	icon.jpg
 UI_PYTHON ?= python3
 SDL2_CONFIG ?= sdl2-config
 #ROMFS	:=	romfs
@@ -220,9 +221,9 @@ ifeq ($(strip $(APP_JSON)),)
 all	:	$(OUTPUT).nro
 
 ifeq ($(strip $(NO_NACP)),)
-$(OUTPUT).nro	:	$(OUTPUT).elf $(OUTPUT).nacp
+$(OUTPUT).nro	:	$(OUTPUT).elf $(OUTPUT).nacp $(APP_ICON)
 else
-$(OUTPUT).nro	:	$(OUTPUT).elf
+$(OUTPUT).nro	:	$(OUTPUT).elf $(APP_ICON)
 endif
 
 else

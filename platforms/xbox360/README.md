@@ -111,8 +111,9 @@ If a newer version is available, select **Install version …**. Retro downloads
 and checks the release, saves the previous build, then restarts. Keep
 `retro-update.xex` beside `default.xex`; both are in the Xbox 360 install ZIP.
 This updates Retro and its Guide/game activity plugin. Fully power-cycle the
-console after updating to load the new plugin. For a first install, copy the
-full ZIP contents.
+console after updating if Tater Guide is On, so the new plugin loads. The
+setting stays On or Off through updates. For a first install, copy the full
+ZIP contents.
 
 To test a new build without replacing the running app, upload
 `default-test.xex` beside `default.xex`, then choose **Software Update →
@@ -120,8 +121,11 @@ Install uploaded test build**. The bundled `retro-update.xex` switches the
 files and restarts Retro. **Restore previous build** reverses the last test
 install.
 
-**Game Activity Plugin** loads automatically after pairing when the bundled
-`retro-presence4.xex` is present. It reads the active Xbox 360
+**Tater Guide** is the last Settings option. Turn it On to load the bundled
+`retro-presence4.xex` after pairing. New installs start Off; existing setups
+that already used the Guide stay On after updating. Turning it Off takes
+effect after a full power-cycle because the plugin stays loaded in memory
+until then. The plugin reads the active Xbox 360
 Title ID and reports play and thirty-second heartbeats to the paired
 server's Now Playing view, including while a game is running. The server
 saves play time for games matched to its catalog for future Tater Picks.

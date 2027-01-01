@@ -424,19 +424,10 @@ jobs:
           .switch-logo-venv/bin/python platforms/switch/boot-logo/build.py \
             --tag "$GITHUB_REF_NAME" \
             --output "switch-logo-artifacts/Tater-Tube-Retro-$GITHUB_REF_NAME-switch-boot-logo.zip"
-      - name: Stage the optional logo in the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release-inventory.py stage --input switch-logo-artifacts --group switch-boot-logo --output inventory
       - uses: actions/upload-artifact@v4.6.2
         with:
           name: switch-boot-logo-package
           path: switch-logo-artifacts/*.zip
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4.6.2
-        with:
-          name: inventory-switch-boot-logo
-          path: inventory/inventory.json
           if-no-files-found: error
 
   build-switch:

@@ -11,7 +11,7 @@ enum {
 
 typedef struct {
     unsigned color, sound, hidden, display;
-    bool ftp_enabled;
+    bool ftp_enabled, guide_enabled;
 } Options;
 
 enum { COLOR_COUNT = 8, SOUND_COUNT = 7, SOUND_OFF = 6, DISPLAY_COUNT = 2 };
@@ -21,5 +21,6 @@ extern const char *const option_displays[DISPLAY_COUNT];
 
 void options_load(Options *options, const char *path);
 bool options_save(const Options *options, const char *path);
+bool options_set_guide(bool enabled, const char *path);
 
 #endif

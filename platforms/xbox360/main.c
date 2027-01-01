@@ -37,6 +37,7 @@
 
 #define SETTINGS_PATH "game:\\retro360.cfg"
 #define OPTIONS_PATH "game:\\retro360-options.cfg"
+#define GUIDE_CHOICE_PATH "game:/retro360-options.cfg.guide"
 #define GUIDE_VERSION_PATH "game:/retro-version.txt"
 #define ARRAY_COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -111,6 +112,8 @@ static const Row settings_rows[] = {
     {.title = "Menu Sounds", .action = SOUNDS, .detail = "Choose a sound pack or turn sounds off."},
     {.title = "Display", .action = DISPLAY_SETTINGS, .detail = "Choose 720p or the console's output mode."},
     {.title = "Controls", .action = INFO, .detail = "See the Xbox 360 controls."},
+    {.title = "Tater Guide", .action = TATER_GUIDE_TOGGLE,
+     .detail = "Show Retro menus in Guide and report games while they run."},
 };
 static const Row setup = {.title = "Pair Tater Tube Server", .action = PAIR};
 
@@ -517,14 +520,19 @@ static void fill_options(void)
     option_count = 0;
     switch (menu) {
     case MENU_SETTINGS:
-        for (unsigned i = 0; i < ARRAY_COUNT(settings_rows); ++i)
+        for (unsigned i = 0; i < ARRAY_COUNT(settings_rows); ++i) {
             option_rows[option_count++] = settings_rows[i];
-        option_rows[0].detail = server.token[0] ? "Paired" : "Pair a server";
-        option_rows[2].detail = ftp_status;
-        option_rows[3].detail = XBOX360_VERSION;
-        option_rows[5].detail = option_colors[options.color];
-        option_rows[6].detail = option_sounds[options.sound];
-        option_rows[7].detail = option_displays[options.display];
+            switch (option_rows[i].action) {
+            case PAIR: option_rows[i].detail = server.token[0] ? "Paired" : "Pair a server"; break;
+            case FTP_SETTINGS: option_rows[i].detail = ftp_status; break;
+            case UPDATE_SETTINGS: option_rows[i].detail = XBOX360_VERSION; break;
+            case THEME: option_rows[i].detail = option_colors[options.color]; break;
+            case SOUNDS: option_rows[i].detail = option_sounds[options.sound]; break;
+            case DISPLAY_SETTINGS: option_rows[i].detail = option_displays[options.display]; break;
+            case TATER_GUIDE_TOGGLE: option_rows[i].detail = options.guide_enabled ? "On" : "Off"; break;
+            default: break;
+            }
+        }
         break;
     case MENU_FEATURES:
         for (unsigned i = 0; i < ARRAY_COUNT(home_rows); ++i)
@@ -983,7 +991,7 @@ static void pair_input(uint32_t pressed)
         refresh_picks_visibility();
         message(saved ? "Paired with Tater Tube Server."
                       : "Paired for this session. Settings could not be saved.");
-        if (saved && regular_file("game:/retro-presence4.xex")) {
+        if (saved && options.guide_enabled && regular_file("game:/retro-presence4.xex")) {
             unsigned result = activity_probe_load();
             xsdk_log_write("Retro presence plugin pairing load returned 0x%08X", result);
         }
@@ -2422,6 +2430,26 @@ static void menu_input(uint32_t pressed)
                 case SOUNDS: menu = MENU_SOUNDS; break;
                 case DISPLAY_SETTINGS: menu = MENU_DISPLAY; break;
                 case INFO: menu = MENU_CONTROLS; break;
+                case TATER_GUIDE_TOGGLE: {
+                    bool previous = options.guide_enabled;
+                    options.guide_enabled = !previous;
+                    if (!options_set_guide(options.guide_enabled, OPTIONS_PATH)) {
+                        options.guide_enabled = previous;
+                        message("Could not save the Tater Guide setting.");
+                    } else if (!options.guide_enabled) {
+                        message("Tater Guide is Off. Power-cycle to unload it.");
+                    } else if (!server.token[0]) {
+                        message("Tater Guide is On. Pair a server to load it.");
+                    } else if (!regular_file("game:/retro-presence4.xex")) {
+                        message("Tater Guide is On. Copy the Guide plugin from the release ZIP.");
+                    } else {
+                        unsigned result = activity_probe_load();
+                        xsdk_log_write("Retro Tater Guide setting load returned 0x%08X", result);
+                        message(result == 0 ? "Tater Guide is On." :
+                                "Tater Guide is On. Power-cycle to load it.");
+                    }
+                    break;
+                }
                 default: break;
                 }
                 option_selection = option_scroll = 0;
@@ -2684,8 +2712,16 @@ int main(void)
     uint32_t startup_end = SDL_GetTicks() + 1850;
     bool presence_updated = install_staged_presence();
     server_load(&server, SETTINGS_PATH);
+    if (!regular_file(GUIDE_CHOICE_PATH)) {
+        // Existing paired installs loaded the Guide even if they never saved
+        // a display or sound preference. Record the migrated choice before a
+        // fresh install is paired, so later reboots do not turn it on.
+        if (server.token[0]) options.guide_enabled = true;
+        if (!options_set_guide(options.guide_enabled, OPTIONS_PATH))
+            xsdk_log_write("Retro Tater Guide: could not save initial setting");
+    }
     refresh_picks_visibility();
-    if (server.token[0] && regular_file("game:/retro-presence4.xex")) {
+    if (server.token[0] && options.guide_enabled && regular_file("game:/retro-presence4.xex")) {
         unsigned result = activity_probe_load();
         xsdk_log_write("Retro presence plugin startup load returned 0x%08X", result);
     }

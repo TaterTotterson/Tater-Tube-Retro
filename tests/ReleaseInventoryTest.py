@@ -39,9 +39,6 @@ class ReleaseInventoryTest(unittest.TestCase):
         (xbox360 / f'Tater-Tube-Retro-{self.config["tag"]}-xbox360.xex').write_bytes(b'XEX2test-launcher')
         (xbox360 / f'Tater-Tube-Retro-{self.config["tag"]}-xbox360-plugin.xex').write_bytes(b'XEX2test-guide')
         (xbox360 / f'Tater-Tube-Retro-{self.config["tag"]}-xbox360.zip').write_bytes(b'test-xbox360-installer')
-        switch_logo = self.artifacts / 'switch-boot-logo'
-        switch_logo.mkdir()
-        (switch_logo / f'Tater-Tube-Retro-{self.config["tag"]}-switch-boot-logo.zip').write_bytes(b'test-optional-logo')
         switch = self.artifacts / 'switch'
         switch.mkdir()
         switch_name = f'Tater-Tube-Retro-{self.config["tag"]}-switch'
@@ -149,13 +146,16 @@ class ReleaseInventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Incomplete release target inventory.*xbox360'):
             self.collect()
 
-    def test_switch_boot_logo_is_optional_to_install_but_required_in_release(self):
+    def test_switch_support_is_shipped_in_the_main_archive(self):
         output, files = self.collect()
-        name = f'Tater-Tube-Retro-{self.config["tag"]}-switch-boot-logo.zip'
+        name = f'Tater-Tube-Retro-{self.config["tag"]}-switch.zip'
         self.assertIn(name, files)
         self.assertIn(name, (output / 'release-notes.md').read_text())
-        shutil.rmtree(self.reports / 'switch-boot-logo')
-        with self.assertRaisesRegex(ValueError, 'Incomplete release target inventory.*switch-boot-logo'):
+        self.assertFalse(any('switch-boot-logo' in asset for asset in files))
+        (self.artifacts / 'switch' / name).unlink()
+        self.make_reports()
+        shutil.rmtree(self.root / 'publication')
+        with self.assertRaisesRegex(ValueError, 'Switch release assets'):
             self.collect()
 
     def test_switch_manifest_matches_app_and_home_applet(self):
@@ -168,6 +168,8 @@ class ReleaseInventoryTest(unittest.TestCase):
             'binary_bytes': files[name + '.nro']['bytes'],
             'home_sha256': files[name + '-home.nso']['sha256'],
             'home_bytes': files[name + '-home.nso']['bytes'],
+            'archive_sha256': files[name + '.zip']['sha256'],
+            'archive_bytes': files[name + '.zip']['bytes'],
         })
         self.assertIn(name + '.zip', (output / 'release-notes.md').read_text())
 

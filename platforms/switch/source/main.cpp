@@ -2,6 +2,7 @@
 #include "boot_logo.hpp"
 #include "ftp.h"
 #include "github_update.hpp"
+#include "support_update.hpp"
 #include "game_storage.hpp"
 #include "homebrew_apps.hpp"
 #include "home_boot.hpp"
@@ -272,6 +273,13 @@ struct GithubTask {
     tater::GithubUpdate result;
 };
 
+struct SupportTask {
+    WorkerThread *thread = nullptr;
+    std::atomic_bool done{false};
+    tater::GithubUpdate update;
+    tater::UpdateResult result;
+};
+
 struct VoiceTask {
     WorkerThread *thread = nullptr;
     std::atomic_bool done{false}, cancel{false};
@@ -325,6 +333,7 @@ struct App {
     ArtTask art_task;
     LinkTask link_task;
     GithubTask github_task;
+    SupportTask support_task;
     tater::GithubUpdate github_update;
     VoiceTask voice_task;
     PickArtTask pick_art_task;
@@ -334,6 +343,7 @@ struct App {
     bool picks_linked = false;
     uint32_t link_next_at = 0, pick_art_due = 0;
     uint32_t github_next_at = 0;
+    std::string support_attempted_version;
     std::string pick_art_watch, pick_art_game;
     std::string pick_art_drawn_watch, pick_art_drawn_game;
     std::vector<std::pair<std::string, std::vector<unsigned char>>> pick_art_cache;
@@ -384,6 +394,8 @@ struct App {
     int setting_scroll = 0;
     bool running = true;
 };
+
+void draw(App &app);
 
 bool file_list_page(const App &app) {
     return app.settings_page == SettingsPage::Files ||
@@ -771,6 +783,39 @@ void poll_github(App &app) {
     task.done = false;
     task.thread = start_worker(github_main, &task);
     if (task.thread) app.github_next_at = SDL_GetTicks() + 30000u;
+}
+
+int support_main(void *opaque) {
+    auto &task = *static_cast<SupportTask *>(opaque);
+    task.result = tater::download_github_support(task.update);
+    task.done = true;
+    return 0;
+}
+
+void poll_support(App &app) {
+    SupportTask &task = app.support_task;
+    if (task.thread && task.done) {
+        finish_worker(task.thread);
+        if (task.result.ok) {
+            app.support_busy = "Installing Switch support";
+            draw(app);
+            SDL_Delay(50);
+            const std::string error = tater::finish_switch_support_update(task.update.version);
+            app.support_busy.clear();
+            app.notice = error.empty() ?
+                "Switch support updated. Fully restart to apply enabled options." : error;
+        } else app.notice = task.result.message;
+    }
+    if (task.thread || !app.github_update.checked || !app.github_update.published ||
+        app.github_update.newer || !app.github_update.has_archive ||
+        app.github_update.version != TATER_SWITCH_VERSION ||
+        app.support_attempted_version == app.github_update.version ||
+        app.task.running || app.offline_task.thread) return;
+    app.support_attempted_version = app.github_update.version;
+    if (!tater::switch_support_needs_update(TATER_SWITCH_VERSION)) return;
+    task.update = app.github_update;
+    task.done = false;
+    task.thread = start_worker(support_main, &task);
 }
 
 int voice_main(void *opaque) {
@@ -1920,6 +1965,11 @@ void select(App &app, PadState &pad) {
         return;
     }
     if (app.confirm_update) {
+        if (app.support_task.thread) {
+            app.notice = "Switch support is still downloading. Please try again shortly.";
+            app.confirm_update = 0;
+            return;
+        }
         const char action = app.confirm_update;
         app.confirm_update = 0;
         app.support_busy = action == 'G' ? "Downloading GitHub Update" :
@@ -1935,6 +1985,11 @@ void select(App &app, PadState &pad) {
                 draw(app);
                 SDL_Delay(50);
                 result = tater::install_test_build(app.running_nro_path);
+                if (result.ok) {
+                    const std::string error = tater::finish_switch_support_update(
+                        app.github_update.version);
+                    if (!error.empty()) result.message = error;
+                }
             }
         } else if (action == 'I') result = tater::install_test_build(app.running_nro_path);
         else result = tater::restore_previous_build(app.running_nro_path);
@@ -2369,6 +2424,8 @@ int main(int argc, char **argv) {
     poll_link(app);
     app.github_next_at = SDL_GetTicks() + 10000u;
     app.notice = tater::home_launch_error();
+    const std::string support_error = tater::finish_switch_support_update(TATER_SWITCH_VERSION);
+    if (!support_error.empty()) app.notice = support_error;
     app.home_boot = tater::home_boot_enabled();
     app.boot_logo = tater::boot_logo_enabled();
     app.game_activity = tater::game_activity_enabled();
@@ -2464,6 +2521,7 @@ int main(int argc, char **argv) {
         poll_link(app);
         poll_history(app);
         poll_github(app);
+        poll_support(app);
         poll_voice(app);
         poll_art(app);
         poll_pick_art(app);
@@ -2483,6 +2541,7 @@ int main(int argc, char **argv) {
     finish_worker(app.link_task.thread);
     finish_worker(app.history_task.thread);
     finish_worker(app.github_task.thread);
+    finish_worker(app.support_task.thread);
     finish_worker(app.pick_art_task.thread);
     if (app.art_task.running) finish_worker(app.art_task.thread);
 	if (app.offline_task.thread) {

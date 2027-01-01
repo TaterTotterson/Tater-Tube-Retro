@@ -19,6 +19,8 @@ Tater Tube Server through the same **Players** page as the other devices.
 The ZIP includes optional HOME, boot-logo, and game-activity files. None of
 these changes the system until you enable it. ROMs and BIOS files are supplied
 by you.
+GitHub updates refresh any of these three features that you have enabled;
+features left Off remain Off. Fully restart after updating to load new system files.
 
 ## Watch, listen, and play
 

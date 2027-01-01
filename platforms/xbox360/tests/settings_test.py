@@ -27,11 +27,27 @@ class SettingsTest(unittest.TestCase):
                 int main(void) {
                     Options options;
                     options_load(&options, "game:/retro360-options.cfg");
-                    if (options.sound != SOUND_OFF || options.color || options.ftp_enabled) return 1;
+                    if (options.sound != SOUND_OFF || options.color || options.ftp_enabled ||
+                        options.guide_enabled) return 1;
+                    if (!options_set_guide(true, "game:/retro360-options.cfg")) return 10;
+                    options_load(&options, "game:/retro360-options.cfg");
+                    if (!options.guide_enabled) return 11;
+                    remove("game:/retro360-options.cfg.guide");
+                    FILE *legacy = fopen("game:/retro360-options.cfg", "wb");
+                    if (!legacy || fputs("TT360OPT1 2 4 0 0 1\n", legacy) < 0 || fclose(legacy)) return 5;
+                    options_load(&options, "game:/retro360-options.cfg");
+                    if (!options.guide_enabled || options.color != 2) return 6;
                     options.color = 2; options.sound = 4; options.ftp_enabled = true;
+                    options.guide_enabled = false;
+                    if (!options_set_guide(false, "game:/retro360-options.cfg")) return 9;
                     if (!options_save(&options, "game:/retro360-options.cfg")) return 2;
                     options_load(&options, "game:/retro360-options.cfg");
-                    if (options.color != 2 || options.sound != 4 || !options.ftp_enabled) return 3;
+                    if (options.color != 2 || options.sound != 4 || !options.ftp_enabled ||
+                        options.guide_enabled) return 3;
+                    options.guide_enabled = true;
+                    if (!options_set_guide(true, "game:/retro360-options.cfg")) return 7;
+                    options_load(&options, "game:/retro360-options.cfg");
+                    if (!options.guide_enabled) return 8;
                     unsigned short port = 0;
                     if (!ftp_start("127.0.0.1", htonl(0xff000000u), &port)) return 4;
                     printf("%u\n", port); fflush(stdout);

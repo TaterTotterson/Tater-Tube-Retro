@@ -28,6 +28,7 @@ def verify(archive: Path, nro: Path, home: Path, tag: str) -> None:
         raise ValueError("Expected a stable version tag")
     prefix = "switch/tater-tube-retro/"
     app_name = prefix + "tater-tube-retro-switch.nro"
+    icon = Path(__file__).resolve().parents[1] / "icon.jpg"
     home_name = prefix + "home-support/ulaunch/bin/uRetro/main"
     activity_name = prefix + "activity-support/exefs.nsp"
     with ZipFile(archive) as package:
@@ -49,12 +50,16 @@ def verify(archive: Path, nro: Path, home: Path, tag: str) -> None:
                 raise ValueError("Credential-like value in Switch ZIP: " + name)
         if package.read(app_name) != nro.read_bytes() or nro.read_bytes()[0x10:0x14] != b"NRO0":
             raise ValueError("Switch app does not match the OTA NRO")
+        if icon.read_bytes() not in nro.read_bytes():
+            raise ValueError("Switch NRO is missing the Retro homebrew icon")
         if version.encode() not in nro.read_bytes():
             raise ValueError("Switch app does not contain the release version")
         if package.read(home_name) != home.read_bytes() or home.read_bytes()[:4] != b"NSO0":
             raise ValueError("Switch HOME applet does not match the OTA NSO")
         if package.read(activity_name)[:4] != b"PFS0":
             raise ValueError("Switch activity module is missing")
+        if package.read(prefix + "support-version.txt") != (version + "\n").encode():
+            raise ValueError("Switch support version does not match the release")
         if not any(name.startswith("retroarch/cores/") and name.endswith(".nro") for name in names):
             raise ValueError("Switch ZIP has no RetroArch cores")
         logo_manifest = json.loads(package.read(prefix + "boot-logo/patch-manifest.json"))

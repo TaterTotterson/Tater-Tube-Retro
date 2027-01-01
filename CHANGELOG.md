@@ -1,6 +1,20 @@
 # Changes
 
-## Unreleased
+## 2.2.1 — January 1, 2027
+
+- **Xbox 360:** Settings now has a Tater Guide switch. New installs start with
+  it Off; existing Guide users keep it On. GitHub updates continue to refresh
+  the bundled Guide plugin while preserving that choice. Turning the Guide Off
+  takes effect after a full power-cycle.
+- **Original Xbox:** The existing Live Game Reporting switch remains optional.
+  An enabled reporting extension refreshes automatically after an app update;
+  an extension left Off stays Off.
+- **Nintendo Switch:** GitHub updates now download the verified full Switch
+  package and refresh Game Activity, Boot Logo, and Boot to Retro support. Any
+  enabled components are updated in place; options left Off stay Off. The
+  boot-logo files remain included in the main Switch ZIP, so future releases
+  no longer need a separate boot-logo download. The homebrew menu also gains a
+  dedicated Tater Tube Retro mascot icon.
 
 ## 2.2.0 — January 1, 2027
 

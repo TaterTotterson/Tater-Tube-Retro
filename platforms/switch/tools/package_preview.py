@@ -157,6 +157,8 @@ def main() -> None:
     sums = []
     with ZipFile(args.output, "w", compression=ZIP_DEFLATED, compresslevel=6) as output:
         output.writestr("switch/tater-tube-retro/tater-tube-retro-switch.nro", app)
+        output.writestr("switch/tater-tube-retro/support-version.txt",
+                        (args.tag.removeprefix("v") if args.tag else version.group(1)) + "\n")
         output.write(ACTIVITY, "switch/tater-tube-retro/activity-support/exefs.nsp")
         output.write(ROOT / "activity/README.md", "switch/tater-tube-retro/activity-support/README.md")
         for path in sorted(HOME_SUPPORT.rglob("*")):
@@ -166,6 +168,7 @@ def main() -> None:
             if path.is_file():
                 output.write(path, "switch/tater-tube-retro/boot-logo/" + path.relative_to(BOOT_LOGO_SUPPORT).as_posix())
         output.write(BOOT_LOGO_SOURCE / "README.md", "THIRD_PARTY_NOTICES/SWITCH-BOOT-LOGO.txt")
+        output.write(ROOT / "vendor/MINIZ-LICENSE.txt", "THIRD_PARTY_NOTICES/MINIZ-LICENSE.txt")
         output.write(HOME_SOURCE / "uLaunch.LICENSE", "THIRD_PARTY_NOTICES/uLaunch-GPL-2.0.txt")
         output.write(HOME_SOURCE / "nx-hbloader.LICENSE.md", "THIRD_PARTY_NOTICES/nx-hbloader.txt")
         output.write(HOME_SOURCE / "uLaunch-1.2.6.patch", "THIRD_PARTY_NOTICES/uLaunch-1.2.6.patch")
