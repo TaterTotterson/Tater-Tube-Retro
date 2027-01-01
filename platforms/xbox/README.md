@@ -14,8 +14,8 @@ dashboard, or configure your BIOS to launch Retro as the dashboard at boot.
    erase and **Start** to accept.
 3. Open **Players** on your server and create a pairing code. Enter its six
    digits on the Xbox, press **Start**, then select **Pair now**.
-4. **B** on the home screen opens Settings. Change the server, shown features,
-   highlight color or sound pack here. **Set up later** lets
+4. **B** on the home screen opens Settings. Change the server, choose content
+   for offline use, or set the highlight color and sound pack here. **Set up later** lets
    you open local Xbox games before pairing.
 5. To play ROMs, [install your emulators](#install-emulators) in the folders
    included with Retro. Your games and any required BIOS files come from you.
@@ -52,6 +52,19 @@ The **Channel Guide** lists channels and their current programs. In **Stream**,
 choose **Search**, **Watch Again**, or a category to find a title. Stream
 playback requires a server build with native Xbox output for Stream files.
 
+## Offline Library
+
+In Settings, open **Sync Offline** to choose movies, episodes, and games with
+**A**, then press **Y** to download or install them. Retro shows progress for
+each item. **Offline Library** groups downloaded videos under The Tube and
+installed games under Game Center. It only shows systems, shows, and seasons
+with local content, and remains available when the server is offline.
+
+Press **X** on the main Sync Offline screen to clear downloaded videos and
+selections after confirmation. Installed games and saves stay. If a new game
+needs space, Retro can remove older games it installed. Watch progress and
+game time recorded offline are sent to the server after reconnecting.
+
 ## Software updates
 
 Open **Settings → Software Update** to check the latest stable release on
@@ -76,6 +89,25 @@ both **retro-test.xbe** and **retro-test.json** from that folder to **/Retro**
 over FTP. Wait for both uploads to finish, then choose **Settings → Software
 Update → Install Test Build**. Retro checks that the files match, backs up the
 current launcher, and restarts. You can test another build of the same version.
+
+## Live game reporting
+
+On a console with Xbox Debug Monitor (XBDM) enabled, open **Settings →
+Live Game Reporting → Install and Enable**. Retro installs its bundled
+extension at `E:\DEVKIT\dxt\tater-presence.dxt` and restarts the dashboard.
+The paired Tater Tube Server needs to be able to reach the console's Debug
+Monitor on the same LAN.
+
+Retro sends the title you chose when it hands off a game. The extension
+reports the running Xbox executable, which the server checks before showing
+**Now Playing**. For emulated games, the card shows the ROM launched from
+Retro. Returning to the dashboard clears the card. If the Xbox powers off
+or loses its connection, the card expires after 90 seconds.
+
+Choose **Disable Live Reporting** to remove the Tater extension and restart.
+Retro updates an installed Tater extension when its bundled version changes.
+Settings shows **Restart required** when an extension update needs to load.
+Game Center records launch activity on consoles where XBDM is unavailable.
 
 ## HD display
 

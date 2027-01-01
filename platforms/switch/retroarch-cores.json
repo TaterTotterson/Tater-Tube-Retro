@@ -1,0 +1,33 @@
+{
+  "artifactBase": "https://buildbot.libretro.com/nightly/nintendo/switch/libnx/latest/",
+  "archiveUrl": "https://buildbot.libretro.com/nightly/nintendo/switch/libnx/2026-12-30_RetroArch.7z",
+  "archiveSha256": "c42a6395ca807d02e8ec6b128667a930670e2d27662f07645112dc3ac097d994",
+  "retroarchSource": "https://github.com/libretro/RetroArch",
+  "cores": [
+    {
+      "name": "fceumm", "license": "GPL-2.0", "source": "https://github.com/libretro/libretro-fceumm",
+      "zipSha256": "005e78e247ebcfc34f48b1afa1511c7e6f885877bfbe0b8db527f70e7d96b80b",
+      "nroSha256": "cd102231ebec14505d1d95ee551205e95a5a1520e9468a418dbeb8d0e7284f70"
+    },
+    {
+      "name": "bsnes", "license": "GPL-3.0", "source": "https://github.com/libretro/bsnes-libretro",
+      "zipSha256": "2e7cec4e06a53f3ac9ddcef7b5b8f647322901d5ede554d640acdcb845765c8f",
+      "nroSha256": "a2849baf5107908d023043369cccc49b6ab51849b75b0cb5b321956f5ce65043"
+    },
+    {
+      "name": "mgba", "license": "MPL-2.0", "source": "https://github.com/libretro/mgba",
+      "zipSha256": "f845a08522880e3320440f4e1caa7be67136c89989f634dd226b3fb035fe08f2",
+      "nroSha256": "cf5fbaccdb1d249a8cd211fde71ea195bfe2f10d972d66df0386f4fe4ac83000"
+    },
+    {
+      "name": "gearsystem", "license": "GPL-3.0", "source": "https://github.com/drhelius/Gearsystem",
+      "zipSha256": "75c3c656d862f1bb7cc10ced14e454a75c5c5c10183f46c06b65afb8d95efd30",
+      "nroSha256": "d211534c055caec78e2fb50466f99ee4d2fb6b29790f9b6e0e25cc834c443859"
+    },
+    {
+      "name": "stella", "license": "GPL-2.0", "source": "https://github.com/stella-emu/stella",
+      "zipSha256": "db2629188b1ad91ccc80431d2a151f4dfb6303ecc2f207aefa02b755449dcbfe",
+      "nroSha256": "7ac24f6d21d7e9af353d563954c86d533b4ae34f626c779275312c825dbda1a5"
+    }
+  ]
+}

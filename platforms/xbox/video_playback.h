@@ -34,5 +34,6 @@ void xbox_video_draw_channel_hud(void);
 bool xbox_video_reset(void);
 void xbox_video_blank(void);
 void xbox_video_close(void);
+void xbox_sync_offline_history(void);
 
 #endif

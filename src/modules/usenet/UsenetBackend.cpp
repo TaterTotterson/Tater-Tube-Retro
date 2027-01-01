@@ -4,6 +4,8 @@
 #include "../../media/CommercialLibrary.h"
 
 #include <QFile>
+#include <QCryptographicHash>
+#include <QDir>
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -11,6 +13,8 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QSaveFile>
+#include <QUuid>
 #include <QUrl>
 #include <QUrlQuery>
 #include <QXmlStreamReader>
@@ -106,6 +110,10 @@ UsenetBackend::UsenetBackend(const QString &appRoot, const QString &dataRoot,
     , m_appRoot(appRoot)
     , m_dataRoot(dataRoot)
 {
+    m_playStateRetry.setInterval(15'000);
+    connect(&m_playStateRetry, &QTimer::timeout, this, &UsenetBackend::flushPlayStateQueue);
+    m_playStateRetry.start();
+    QTimer::singleShot(0, this, &UsenetBackend::flushPlayStateQueue);
 }
 
 QVariantMap UsenetBackend::moduleConfig() const
@@ -562,6 +570,24 @@ void UsenetBackend::load_items(const QString &categoryId, const QString &categor
     });
 }
 
+void UsenetBackend::load_offline_items(const QString &categoryId, const QString &categoryTitle)
+{
+    if (get_auth_state() != QStringLiteral("authed")) {
+        emit errorOccurred(QStringLiteral("ENTER SERVER SETTINGS"));
+        return;
+    }
+    QNetworkRequest request(taterApiUrl(QStringLiteral("/api/tater/usenet/items"), {
+        {QStringLiteral("category_id"), categoryId},
+        {QStringLiteral("title"), categoryTitle},
+        {QStringLiteral("full"), QStringLiteral("1")}
+    }));
+    addTaterAuthHeader(request);
+    QNetworkReply *reply = m_network.get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, categoryTitle]() {
+        handleItemsReply(reply, categoryTitle);
+    });
+}
+
 void UsenetBackend::load_local_items(const QString &categoryId, const QString &path,
                                      int sourceIndex, const QString &categoryTitle)
 {
@@ -827,14 +853,57 @@ void UsenetBackend::save_play_state(const QVariantMap &state)
     if (playStateId.isEmpty() && path.isEmpty())
         return;
 
-    QNetworkRequest request(taterApiUrl(QStringLiteral("/api/tater/playstate")));
-    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    addTaterAuthHeader(request);
+    const QString directory = m_dataRoot + QStringLiteral("/offline/playstate-events");
+    if (!QDir().mkpath(directory)) return;
+    QJsonObject payload = QJsonObject::fromVariantMap(state);
+    if (payload.value(QStringLiteral("viewingEventId")).toString().isEmpty())
+        payload[QStringLiteral("viewingEventId")] =
+            QStringLiteral("qt-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    const QString name = QStringLiteral("%1-%2.json")
+        .arg(QDateTime::currentMSecsSinceEpoch(), 16, 10, QLatin1Char('0'))
+        .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    QSaveFile file(directory + QLatin1Char('/') + name);
+    if (!file.open(QIODevice::WriteOnly)) return;
+    const QJsonObject event{{QStringLiteral("server"), serverApiBase()},
+                            {QStringLiteral("player"), QString::fromLatin1(QCryptographicHash::hash(
+                                serverPlayerToken().toUtf8(), QCryptographicHash::Sha256).toHex())},
+                            {QStringLiteral("state"), payload}};
+    const QByteArray bytes = QJsonDocument(event).toJson(QJsonDocument::Compact);
+    if (file.write(bytes) != bytes.size() || !file.commit()) return;
+    flushPlayStateQueue();
+}
 
-    QNetworkReply *reply = m_network.post(request, QJsonDocument(QJsonObject::fromVariantMap(state)).toJson(QJsonDocument::Compact));
-    connect(reply, &QNetworkReply::finished, this, [reply]() {
-        reply->deleteLater();
-    });
+void UsenetBackend::flushPlayStateQueue()
+{
+    if (m_playStateInFlight || serverApiBase().isEmpty() || serverPlayerToken().isEmpty()) return;
+    const QDir directory(m_dataRoot + QStringLiteral("/offline/playstate-events"));
+    for (const QString &name : directory.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
+        const QString path = directory.filePath(name);
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) continue;
+        const QJsonObject event = QJsonDocument::fromJson(file.readAll()).object();
+        if (event.value(QStringLiteral("server")).toString() != serverApiBase() ||
+            event.value(QStringLiteral("player")).toString() !=
+                QString::fromLatin1(QCryptographicHash::hash(serverPlayerToken().toUtf8(),
+                    QCryptographicHash::Sha256).toHex())) continue;
+        const QJsonObject payload = event.value(QStringLiteral("state")).toObject();
+        if (payload.isEmpty()) continue;
+        QNetworkRequest request(taterApiUrl(QStringLiteral("/api/tater/playstate")));
+        request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        request.setTransferTimeout(6000);
+        addTaterAuthHeader(request);
+        m_playStateInFlight = true;
+        QNetworkReply *reply = m_network.post(request, QJsonDocument(payload).toJson(QJsonDocument::Compact));
+        connect(reply, &QNetworkReply::finished, this, [this, reply, path]() {
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const bool delivered = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+            reply->deleteLater();
+            if (delivered) QFile::remove(path);
+            m_playStateInFlight = false;
+            if (delivered) QTimer::singleShot(0, this, &UsenetBackend::flushPlayStateQueue);
+        });
+        return;
+    }
 }
 
 void UsenetBackend::load_next_local_episode(const QVariantMap &item)

@@ -39,6 +39,15 @@ class ReleaseInventoryTest(unittest.TestCase):
         (xbox360 / f'Tater-Tube-Retro-{self.config["tag"]}-xbox360.xex').write_bytes(b'XEX2test-launcher')
         (xbox360 / f'Tater-Tube-Retro-{self.config["tag"]}-xbox360-plugin.xex').write_bytes(b'XEX2test-guide')
         (xbox360 / f'Tater-Tube-Retro-{self.config["tag"]}-xbox360.zip').write_bytes(b'test-xbox360-installer')
+        switch_logo = self.artifacts / 'switch-boot-logo'
+        switch_logo.mkdir()
+        (switch_logo / f'Tater-Tube-Retro-{self.config["tag"]}-switch-boot-logo.zip').write_bytes(b'test-optional-logo')
+        switch = self.artifacts / 'switch'
+        switch.mkdir()
+        switch_name = f'Tater-Tube-Retro-{self.config["tag"]}-switch'
+        (switch / (switch_name + '.nro')).write_bytes(b'NRO0test-switch-app')
+        (switch / (switch_name + '-home.nso')).write_bytes(b'NSO0test-switch-home')
+        (switch / (switch_name + '.zip')).write_bytes(b'test-switch-installer')
         self.reports = self.root / 'inventories'
         self.make_reports()
 
@@ -138,6 +147,34 @@ class ReleaseInventoryTest(unittest.TestCase):
     def test_missing_xbox360_inventory_blocks_publication(self):
         shutil.rmtree(self.reports / 'xbox360')
         with self.assertRaisesRegex(ValueError, 'Incomplete release target inventory.*xbox360'):
+            self.collect()
+
+    def test_switch_boot_logo_is_optional_to_install_but_required_in_release(self):
+        output, files = self.collect()
+        name = f'Tater-Tube-Retro-{self.config["tag"]}-switch-boot-logo.zip'
+        self.assertIn(name, files)
+        self.assertIn(name, (output / 'release-notes.md').read_text())
+        shutil.rmtree(self.reports / 'switch-boot-logo')
+        with self.assertRaisesRegex(ValueError, 'Incomplete release target inventory.*switch-boot-logo'):
+            self.collect()
+
+    def test_switch_manifest_matches_app_and_home_applet(self):
+        output, files = self.collect()
+        name = f'Tater-Tube-Retro-{self.config["tag"]}-switch'
+        manifest = json.loads((output / 'assets/switch-update-manifest.json').read_text())
+        self.assertEqual(manifest, {
+            'target': 'switch', 'app_version': self.config['version'],
+            'binary_sha256': files[name + '.nro']['sha256'],
+            'binary_bytes': files[name + '.nro']['bytes'],
+            'home_sha256': files[name + '-home.nso']['sha256'],
+            'home_bytes': files[name + '-home.nso']['bytes'],
+        })
+        self.assertIn(name + '.zip', (output / 'release-notes.md').read_text())
+
+    def test_missing_switch_home_applet_blocks_publication(self):
+        (self.artifacts / 'switch' / f'Tater-Tube-Retro-{self.config["tag"]}-switch-home.nso').unlink()
+        self.make_reports()
+        with self.assertRaisesRegex(ValueError, 'Switch release assets'):
             self.collect()
 
     def test_missing_steam_or_wrong_architecture_blocks_publication(self):

@@ -1,9 +1,9 @@
 {
-  "version": "2.1.1",
+  "version": "2.2.0",
   "notes": [
-    "All devices now check for updates in the background and show UPDATE beside the clock when a newer build is ready.",
-    "Original Xbox and Xbox 360 use Xvid video playback. Xbox adds smoother Tape Deck audio, clearer app volume, and a more reliable GitHub updater.",
-    "Xbox 360 adds in-app GitHub updates for Retro and its Guide plugin, a Guide version that follows the installed app, and automatic cleanup of older paused game downloads when space is needed.",
-    "The Xbox 360 release ZIP now includes Salvia for ROMs alongside MoonX360 for PC Link. Companion apps in an existing installation are updated by copying their folders from the ZIP."
+    "Nintendo Switch joins Retro with movies, TV, music, Tater's Picks, Switch game and ROM installs, and Settings toggles for Game Activity, HOME replacement, and the boot logo. The Switch ZIP includes selected RetroArch cores.",
+    "Every device adds Sync Offline for selected movies, episodes, and games. Offline Library shows what is stored on the device; watch and play history sync after reconnecting.",
+    "Game launches show cover art, title, and progress across Pi, handheld, Steam Deck, Linux, Xbox, Xbox 360, and Switch.",
+    "Original Xbox puts Xbox Games first in Game Center and adds optional Live Game Reporting through Xbox Debug Monitor. Switch improves HOME handoffs, online and offline series and season artwork, offline video playback, Stream playback, and Over The Air audio sync."
   ]
 }

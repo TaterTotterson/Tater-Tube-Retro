@@ -23,6 +23,7 @@ char xbox_install_drive(const uint64_t available[3], const uint64_t required[3],
 void add_xbox_game(const XboxGame *game, const char *title, const char *detail, const char *cover);
 void scan_xbox_cache(void);
 bool xbox_cached_game(const XboxGame *game, char path[256]);
+bool xbox_make_offline_space(uint64_t bytes);
 const char *install_xbox_game(const XboxGame *game, const char *title, Response *response, char path[256],
                              Progress connecting, InstallProgress progress);
 

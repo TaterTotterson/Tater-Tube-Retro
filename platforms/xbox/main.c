@@ -6,7 +6,10 @@
 #include "browser.h"
 #include "ftp.h"
 #include "ota.h"
+#include "presence.h"
 #include "xbox_install.h"
+#include "offline.h"
+#include "video_playback.h"
 #include "launch.h"
 #include "menu_repeat.h"
 #include <stdlib.h>
@@ -71,6 +74,12 @@ static bool update_probe_ok;
 static Uint32 update_probe_deadline, update_probe_next;
 char file_clipboard[FTP_PATH_SIZE];
 static unsigned file_roots;
+static OfflineList offline_items;
+static bool clear_offline_confirm;
+#define OFFLINE_INDEX APP_FILE("offline-selections.bin")
+#define OFFLINE_MEDIA APP_FILE("offline")
+static bool choosing_offline(void);
+static void sync_offline(void);
 
 static const struct {
     Action action;
@@ -660,6 +669,27 @@ static void load_xbox_games(bool report_errors)
     xbox_count = count;
 }
 
+static void mark_installed_roms(void)
+{
+    if (!offline_load(OFFLINE_INDEX, &offline_items)) return;
+    for (int i = 0; i < count; ++i) {
+        Row *game = &rows[i];
+        if (game->action != ROM || !game->link ||
+            game->number >= XBOX_EMULATOR_COUNT) continue;
+        for (unsigned j = 0; j < offline_items.count; ++j) {
+            const OfflineItem *item = &offline_items.items[j];
+            if (item->type != 'R' || !item->complete || !item->metadata[0] ||
+                strcmp(item->id, game->link) ||
+                strcmp(item->system, xbox_emulators[game->number].id)) continue;
+            char path[PATH_SIZE + 4];
+            snprintf(path, sizeof(path), APP_FILE("%s"), item->metadata);
+            slash(path);
+            if (exists(path)) game->detail = "Play - Installed";
+            break;
+        }
+    }
+}
+
 static void load_systems(void)
 {
     if (system_counts_loaded && SDL_GetTicks() - game_counts_at >= 60000)
@@ -687,6 +717,10 @@ static void load_systems(void)
     int local_snes = count;
     reset_rows();
     char detail[32];
+    if (xbox_count > 0) {
+        snprintf(detail, sizeof(detail), "%d %s", xbox_count, xbox_count == 1 ? "game" : "games");
+        row(XBOX_LIST, "Xbox Games", detail);
+    }
     for (unsigned i = 0; i < XBOX_EMULATOR_COUNT; ++i) {
         const Emulator *emu = &xbox_emulators[i];
         unsigned total = system_counts[i];
@@ -702,10 +736,6 @@ static void load_systems(void)
         }
         add(snes ? SNES_LIST : SYSTEM_LIST, emu->title, emu->id, detail, "");
     }
-    if (xbox_count > 0) {
-        snprintf(detail, sizeof(detail), "%d %s", xbox_count, xbox_count == 1 ? "game" : "games");
-        row(XBOX_LIST, "Xbox Games", detail);
-    }
     if (!count && !*prefs.token)
         row(PAIR, "Pair Tater Tube Server", "Get games");
 }
@@ -717,7 +747,9 @@ static void load_page(void)
     scroll = 0;
     char s[256];
     bool loaded_list = false;
-    if (page->action != PICKS && *prefs.token && restore_cached_rows(page->action, page->url, page->context))
+    if (page->action != PICKS && page->action != OFFLINE_SYNC &&
+        page->action != OFFLINE_LIBRARY && page->action != OFFLINE_CLEAR &&
+        *prefs.token && restore_cached_rows(page->action, page->url, page->context))
         goto ready;
     switch (page->action) {
     case HOME:
@@ -734,6 +766,8 @@ static void load_page(void)
         break;
     case SETTINGS:
         row(PAIR, "Tater Tube Server", *prefs.token ? "Paired" : "Pair");
+        row(OFFLINE_LIBRARY, "Offline Library", "Browse local videos and games");
+        row(OFFLINE_SYNC, "Sync Offline", "Choose items; Y starts sync");
         add(FILE_BROWSER, "File Browser", "/", "", "");
         row(FTP_SETTINGS, "FTP File Transfer", ftp_status);
         row(UPDATE_SETTINGS, "Software Update", XBOX_APP_VERSION);
@@ -742,7 +776,170 @@ static void load_page(void)
         row(SOUNDS, "Menu Sounds", sounds[prefs.sound]);
         row(DISPLAY_SETTINGS, "Display", display_modes[active_display].name);
         row(INFO, "Controls", "");
+        row(LIVE_GAME_REPORTING, "Live Game Reporting", xbox_presence_status());
         break;
+    case OFFLINE_SYNC:
+        (void)offline_load(OFFLINE_INDEX, &offline_items);
+        add(MEDIA, "Movies", "/api/tater/usenet/items?category_id=local-discover%3Amovies&xbox_browse=1&full=1", "Choose movies", "");
+        add(MEDIA, "Series", "/api/tater/usenet/items?category_id=local-discover%3Aseries&xbox_browse=1&full=1", "Choose episodes", "");
+        row(GAMES, "Games", "Choose Xbox games and ROMs");
+        break;
+    case OFFLINE_LIBRARY:
+        (void)offline_load(OFFLINE_INDEX, &offline_items);
+        if (!*page->context) {
+            bool videos = false, games = false;
+            for (unsigned i = 0; i < offline_items.count; ++i) {
+                const OfflineItem *item = &offline_items.items[i];
+                if (item->type == 'M' && offline_media_ready(OFFLINE_MEDIA, item)) videos = true;
+                else if (item->type == 'R' && item->complete && *item->metadata) {
+                    char path[320];
+                    snprintf(path, sizeof(path), APP_FILE("%s"), item->metadata);
+                    slash(path);
+                    if (exists(path)) games = true;
+                }
+            }
+            scan_xbox_cache(); scan_installed();
+            if (count) games = true;
+            reset_rows();
+            scan_manifest();
+            for (int i = 0; i < count; ++i)
+                if (rows[i].action == EXTERNAL && exists(rows[i].link)) games = true;
+            reset_rows();
+            if (videos) add(OFFLINE_LIBRARY, "The Tube", "tube", "Downloaded movies and episodes", "");
+            if (games) add(OFFLINE_LIBRARY, "Game Center", "games", "Games installed on this Xbox", "");
+        } else if (!strcmp(page->context, "tube")) {
+            bool movies = false, shows = false;
+            for (unsigned i = 0; i < offline_items.count; ++i) {
+                const OfflineItem *item = &offline_items.items[i];
+                if (!offline_media_ready(OFFLINE_MEDIA, item)) continue;
+                if (offline_media_kind(item, "episode")) shows = true;
+                else movies = true;
+            }
+            if (movies) add(OFFLINE_LIBRARY, "Movies", "movies", "Downloaded movies", "");
+            if (shows) add(OFFLINE_LIBRARY, "TV Shows", "shows", "Downloaded episodes", "");
+        } else if (!strcmp(page->context, "games")) {
+            scan_xbox_cache(); scan_installed();
+            bool native = count != 0;
+            reset_rows();
+            scan_manifest();
+            bool local_snes = false;
+            for (int i = 0; i < count; ++i)
+                if (rows[i].action == EXTERNAL && exists(rows[i].link)) local_snes = true;
+            reset_rows();
+            if (native) add(OFFLINE_LIBRARY, "Xbox Games", "system:xbox", "Installed Xbox games", "");
+            for (unsigned s = 0; s < XBOX_EMULATOR_COUNT; ++s) {
+                bool available = false;
+                for (unsigned i = 0; i < offline_items.count; ++i) {
+                    const OfflineItem *item = &offline_items.items[i];
+                    char path[320];
+                    if (item->type != 'R' || !item->complete || !*item->metadata ||
+                        strcmp(item->system, xbox_emulators[s].id)) continue;
+                    snprintf(path, sizeof(path), APP_FILE("%s"), item->metadata);
+                    slash(path);
+                    if (exists(path)) { available = true; break; }
+                }
+                if (available || (local_snes && !strcmp(xbox_emulators[s].id, "snes"))) {
+                    char key[48];
+                    snprintf(key, sizeof(key), "system:%s", xbox_emulators[s].id);
+                    add(OFFLINE_LIBRARY, xbox_emulators[s].title, key, "Installed ROMs", "");
+                }
+            }
+        } else if (!strcmp(page->context, "system:xbox")) {
+            scan_xbox_cache(); scan_installed();
+            for (int i = 0; i < count; ) {
+                if ((rows[i].action != XBOX_INSTALL && rows[i].action != SHORTCUT &&
+                     rows[i].action != EXTERNAL) ||
+                    ((rows[i].action == SHORTCUT || rows[i].action == EXTERNAL) &&
+                     !exists(rows[i].link)))
+                    memmove(rows + i, rows + i + 1, (size_t)(--count - i) * sizeof(rows[0]));
+                else ++i;
+            }
+        } else if (!strncmp(page->context, "system:", 7)) {
+            for (unsigned i = 0; i < offline_items.count; ++i) {
+                const OfflineItem *item = &offline_items.items[i];
+                char path[320];
+                if (item->type != 'R' || !item->complete || !*item->metadata ||
+                    strcmp(item->system, page->context + 7)) continue;
+                snprintf(path, sizeof(path), APP_FILE("%s"), item->metadata);
+                slash(path);
+                if (!exists(path)) continue;
+                Row *entry = add(OFFLINE_PLAY, item->title, item->metadata, "Play", "");
+                if (entry) entry->number = i;
+            }
+            if (!strcmp(page->context + 7, "snes")) {
+                scan_manifest();
+                for (int i = 0; i < count; )
+                    if (rows[i].action == EXTERNAL && !exists(rows[i].link))
+                        memmove(rows + i, rows + i + 1, (size_t)(--count - i) * sizeof(rows[0]));
+                    else ++i;
+            }
+        } else if (!strcmp(page->context, "movies") || !strcmp(page->context, "shows") ||
+                   !strncmp(page->context, "show:", 5) || !strncmp(page->context, "season:", 7)) {
+            const bool movie = !strcmp(page->context, "movies");
+            const bool show_list = !strcmp(page->context, "shows");
+            const bool season_list = !strncmp(page->context, "show:", 5);
+            unsigned reference = 0;
+            if (!movie && !show_list) {
+                const char *number = page->context + (season_list ? 5 : 7);
+                reference = (unsigned)strtoul(number, NULL, 10);
+                if (reference >= offline_items.count) break;
+            }
+            char wanted_show[144] = "", wanted_season[144] = "";
+            if (!movie && !show_list) {
+                offline_media_folder(&offline_items.items[reference], 1, wanted_show, sizeof(wanted_show));
+                offline_media_folder(&offline_items.items[reference], 0, wanted_season, sizeof(wanted_season));
+            }
+            for (unsigned i = 0; i < offline_items.count; ++i) {
+                const OfflineItem *item = &offline_items.items[i];
+                if (!offline_media_ready(OFFLINE_MEDIA, item) ||
+                    (movie && offline_media_kind(item, "episode")) ||
+                    (!movie && !offline_media_kind(item, "episode"))) continue;
+                char show[144] = "", season[144] = "";
+                if (!movie) {
+                    offline_media_folder(item, 1, show, sizeof(show));
+                    offline_media_folder(item, 0, season, sizeof(season));
+                    if (!*show) COPY(show, "Downloaded Episodes");
+                    if (!*season) COPY(season, "Episodes");
+                    if (!show_list && strcmp(show, *wanted_show ? wanted_show : "Downloaded Episodes")) continue;
+                    if (!show_list && !season_list &&
+                        strcmp(season, *wanted_season ? wanted_season : "Episodes")) continue;
+                }
+                if (show_list || season_list) {
+                    const char *title = show_list ? show : season;
+                    bool listed = false;
+                    for (int r = 0; r < count; ++r)
+                        if (!strcmp(rows[r].title, title)) { listed = true; break; }
+                    if (!listed) {
+                        char key[32];
+                        snprintf(key, sizeof(key), "%s:%u", show_list ? "show" : "season", i);
+                        add(OFFLINE_LIBRARY, title, key, "Downloaded episodes", "");
+                    }
+                } else {
+                    char path[320];
+                    if (!offline_media_path(OFFLINE_MEDIA, item, path, sizeof(path))) continue;
+                    Row *entry = add(OFFLINE_PLAY, item->title, path, "Offline video", "");
+                    if (entry) { entry->number = i; entry->playstate = item->metadata; }
+                }
+            }
+        }
+        if (!count) row(INFO, "Nothing available offline", "Sync items or install games in Game Center");
+        break;
+    case OFFLINE_CLEAR:
+        row(OFFLINE_CLEAR, "Clear offline data", "Remove videos and selections; keep games");
+        row(SKIP, "Cancel", "Keep offline data");
+        break;
+    case LIVE_GAME_REPORTING: {
+        bool enabled = xbox_presence_installed();
+        if (enabled || xbox_presence_available()) {
+            Row *toggle = add(LIVE_REPORT_TOGGLE, enabled ? "Disable Live Reporting" : "Install and Enable",
+                              "", "Restart required", "");
+            if (toggle)
+                toggle->number = !enabled;
+        } else {
+            row(INFO, "Xbox Debug Monitor required", "Enable XBDM on your console");
+        }
+        break;
+    }
     case FILE_BROWSER: {
         if (!strcmp(page->url, "/"))
             file_roots = ftp_available_roots();
@@ -844,6 +1041,7 @@ static void load_page(void)
     case SNES_LIST:
     case SYSTEM_LIST: {
         loaded_list = *prefs.token && fetch_games(page->action, page->context);
+        if (loaded_list) mark_installed_roms();
         const Emulator *emu = emulator_for(page->context);
         if (loaded_list) {
             if (emu)
@@ -937,6 +1135,10 @@ static void load_page(void)
     if (loaded_list && *prefs.token && page->action != PICKS)
         cache_rows(page->action, page->url, page->context);
 ready:
+    if (choosing_offline() && page->action != OFFLINE_SYNC)
+        for (int i = 0; i < count; ++i)
+            if (offline_selected(&offline_items, &rows[i]))
+                rows[i].detail = "Selected for offline sync";
     if (page->selected >= count)
         page->selected = count ? count - 1 : 0;
     if (omitted)
@@ -1220,6 +1422,105 @@ static bool transfer_game(const char *id, const char *version, unsigned size, co
     return ok;
 }
 
+static bool choosing_offline(void)
+{
+    for (int i = 0; i <= depth; ++i)
+        if (stack[i].action == OFFLINE_SYNC) return true;
+    return false;
+}
+
+static const char *install_offline_rom(const Row *row, OfflineItem *item)
+{
+    const Download *rom = (const Download *)(const void *)row->link;
+    Game game = {.system = SNES};
+    COPY(game.title, row->title);
+    const Emulator *emu = emulator_for(item->system);
+    if (emu && (emu->media == DISC_IMAGE || emu->media == ARCADE_SET)) {
+        const char *error = prepare_game_bundle(rom, &game, transfer_game);
+        if (error) return error;
+    } else if (!cached(rom, &game)) {
+        char link[120], path[PATH_SIZE + 4];
+        snprintf(link, sizeof(link), GAME_FILES "%s", rom->file);
+        snprintf(path, sizeof(path), APP_FILE("%s"), game.path);
+        slash(path);
+#ifndef HOST
+        CreateDirectoryA(APP_FILE("roms"), NULL);
+#endif
+        const char *temp = APP_FILE("download.tmp");
+        bool ok = request(&response, prefs.address, prefs.token, link, NULL, progress) &&
+                  save_rom(&response, rom, temp);
+        finish(ok, "ROM changed or disk full. Refresh Game Center.");
+        if (!ok) { remove(temp); return "Could not download the selected ROM."; }
+        remove(path);
+        if (rename(temp, path)) { remove(temp); return "Could not install the selected ROM."; }
+        remember(rom);
+    }
+    COPY(item->metadata, game.path);
+    return NULL;
+}
+
+static void sync_offline(void)
+{
+    unsigned chosen = 0;
+    for (unsigned i = 0; i < offline_items.count; ++i)
+        if (offline_chosen(&offline_items.items[i])) ++chosen;
+    if (!chosen) { notice("Choose movies, episodes or games first."); return; }
+    if (!*prefs.token) { notice("Pair Tater Tube Server before syncing."); return; }
+    const char *error = NULL;
+    unsigned completed = 0;
+    for (unsigned i = 0; i < offline_items.count; ++i) {
+        OfflineItem *item = &offline_items.items[i];
+        if (!offline_chosen(item)) continue;
+        start_progress("Syncing offline library");
+        pending = item->title;
+        busy(working, pending, 0, 0);
+        if (item->type == 'M') {
+            error = offline_download_video(prefs.address, prefs.token, "xbox", OFFLINE_MEDIA,
+                                           item, &response, progress, xbox_make_offline_space);
+        } else {
+            Action section = item->type == 'G' ? XBOX_LIST : SYSTEM_LIST;
+            char path[140];
+            snprintf(path, sizeof(path), GAME_URL "?xbox_browse=1&system=%s", item->system);
+            if (!fetch(section, path, item->system)) {
+                error = "Could not load a selected game from the server.";
+                break;
+            }
+            Row *match = NULL;
+            for (int r = 0; r < count; ++r)
+                if (rows[r].link && !strcmp(rows[r].link, item->id) &&
+                    rows[r].action == (item->type == 'G' ? XBOX_INSTALL : ROM)) {
+                    match = &rows[r]; break;
+                }
+            if (!match) { error = "A selected game is no longer on the server."; break; }
+            start_progress("Installing offline game");
+            pending = item->title;
+            if (item->type == 'G') {
+                char installed[256];
+                XboxGame game = *(const XboxGame *)(const void *)match->link;
+                if (!xbox_cached_game(&game, installed))
+                    error = install_xbox_game(&game, match->title, &response, installed,
+                                              progress, show_progress);
+                if (!error && !xbox_cached_game(&game, installed))
+                    error = "Could not verify the installed Xbox game.";
+                if (!error) COPY(item->metadata, installed);
+            } else error = install_offline_rom(match, item);
+            if (!error) item->complete = true;
+        }
+        disconnect(&response);
+        if (error) break;
+        if (!offline_save(OFFLINE_INDEX, &offline_items)) {
+            error = "Could not save the offline library.";
+            break;
+        }
+        ++completed;
+    }
+    char result[240];
+    if (error) snprintf(result, sizeof(result), "%s", error);
+    else snprintf(result, sizeof(result), "Offline sync complete: %u items ready.", completed);
+    load_page();
+    notice(result);
+}
+
 static void run_game(Row *r)
 {
     Game game = {.system = SNES};
@@ -1243,16 +1544,20 @@ static void run_game(Row *r)
         response.error[0] = 0;
         const char *error = prepare_game_bundle(rom, &game, transfer_game);
         if (!error) {
+            (void)offline_load(OFFLINE_INDEX, &offline_items);
+            (void)offline_record_rom(OFFLINE_INDEX, &offline_items, r, game.path);
             report_game_launch(rom->id);
-            notice(launch_rom(&game, system));
+            notice(launch_rom(&game, system, rom->id));
         } else if (!*message && strcmp(response.error, "Canceled."))
             notice(error);
         dirty = true;
         return;
     }
     if (cached(rom, &game)) {
+        (void)offline_load(OFFLINE_INDEX, &offline_items);
+        (void)offline_record_rom(OFFLINE_INDEX, &offline_items, r, game.path);
         report_game_launch(rom->id);
-        notice(launch_rom(&game, system));
+        notice(launch_rom(&game, system, rom->id));
         return;
     }
     snprintf(link, sizeof(link), GAME_FILES "%s", rom->file);
@@ -1277,8 +1582,10 @@ static void run_game(Row *r)
         return;
     }
     remember(rom);
+    (void)offline_load(OFFLINE_INDEX, &offline_items);
+    (void)offline_record_rom(OFFLINE_INDEX, &offline_items, r, game.path);
     report_game_launch(rom->id);
-    notice(launch_rom(&game, system));
+    notice(launch_rom(&game, system, rom->id));
 }
 
 static void leave_playback_page(void)
@@ -1331,12 +1638,47 @@ static void activate(void)
     if (!count)
         return;
     Row *r = &rows[page->selected];
+    if (choosing_offline() &&
+        (r->action == MOVIE || r->action == ROM || r->action == XBOX_INSTALL)) {
+        bool selected = offline_selected(&offline_items, r);
+        if (!offline_toggle(OFFLINE_INDEX, &offline_items, r))
+            notice("Could not save this offline selection.");
+        else
+            notice(selected ? "Removed from offline sync." : "Selected for offline sync.");
+        load_page();
+        return;
+    }
     if (!*prefs.token && (r->action == AIR || r->action == PUBLIC || r->action == MUSIC ||
                           r->action == TUBE || r->action == PICKS)) {
         open_page(PAIR, "", "", "");
         return;
     }
     switch (r->action) {
+    case OFFLINE_PLAY: {
+        const OfflineItem *item = r->number < offline_items.count ? &offline_items.items[r->number] : NULL;
+        if (!item) { notice("Offline item is unavailable."); break; }
+        if (item->type == 'M') {
+            r->action = MOVIE;
+            r->number = 0;
+            play_media();
+            r->action = OFFLINE_PLAY;
+            r->number = (unsigned)(item - offline_items.items);
+            changed();
+        } else if (item->type == 'G') {
+            draw_game_launch(item->title, "XBOX GAME", "Starting your game...");
+            notice(launch_cached_xbox(item->metadata, item->id, item->title));
+        } else {
+            Game game = {.system = SNES};
+            COPY(game.title, item->title);
+            COPY(game.path, item->metadata);
+            notice(launch_rom(&game, item->system, item->id));
+        }
+        break;
+    }
+    case OFFLINE_CLEAR:
+        clear_offline_confirm = true;
+        ask_confirmation("Remove offline videos and selections? Installed games and saves stay.", "Clear");
+        break;
     case TV_MODE:
         start_tv_mode();
         break;
@@ -1393,6 +1735,11 @@ static void activate(void)
         }
         break;
     case FTP_DETAIL:
+        break;
+    case LIVE_REPORT_TOGGLE:
+        ask_confirmation(r->number ? "Install live reporting and restart?"
+                                   : "Remove live reporting and restart?",
+                         r->number ? "Install" : "Disable");
         break;
     case UPDATE_CHECK: {
         if (SDL_AtomicGet(&update_probe_state) == 1) {
@@ -1497,7 +1844,8 @@ static void activate(void)
             }
         }
         report_game_launch(game.id);
-        notice(launch_cached_xbox(path));
+        draw_game_launch(r->title, "XBOX GAME", "Starting your game...");
+        notice(launch_cached_xbox(path, game.id, r->title));
         break;
     }
     case SHORTCUT:
@@ -1518,11 +1866,14 @@ static void activate(void)
     case SYSTEM_LIST:
         open_page(r->action, r->title, "", r->link);
         break;
+    case OFFLINE_LIBRARY:
+        open_page(OFFLINE_LIBRARY, r->title, "", r->link);
+        break;
     case VIDEOS:
         open_page(VIDEOS, r->title, "", r->link);
         break;
     case INFO:
-        if (page->action != INFO)
+        if (page->action != INFO && page->action != LIVE_GAME_REPORTING)
             open_page(INFO, "Controls", "", "");
         break;
     default:
@@ -1543,6 +1894,14 @@ static void return_to_dashboard(void)
 static void confirm(void)
 {
     question = NULL;
+    if (clear_offline_confirm) {
+        clear_offline_confirm = false;
+        bool ok = offline_clear(OFFLINE_INDEX, OFFLINE_MEDIA, &offline_items);
+        load_page();
+        notice(ok ? "Offline videos and selections cleared. Games remain installed."
+                  : "Could not clear all offline video files.");
+        return;
+    }
     if (page->action == FILE_BROWSER) {
         file_paste(true);
         return;
@@ -1554,6 +1913,15 @@ static void confirm(void)
         const char *error = browser_delete(file_roots, r->link);
         back();
         notice(error ? error : "Deleted.");
+    } else if (r->action == LIVE_REPORT_TOGGLE) {
+        const char *failure = xbox_presence_set(r->number != 0);
+        if (failure)
+            notice(failure);
+#ifndef HOST
+        else
+            return_to_dashboard();
+#endif
+        load_page();
     } else if (r->action == UPDATE_INSTALL) {
         if (SDL_AtomicGet(&update_probe_state) == 1) {
             notice("Checking GitHub in the background. Try again shortly.");
@@ -1578,8 +1946,10 @@ static void confirm(void)
         prefs.address[0] = 0;
         save();
         home();
-    } else if (r->action == SHORTCUT)
-        notice(launch_shortcut(r->link));
+    } else if (r->action == SHORTCUT) {
+        draw_game_launch(r->title, "XBOX GAME", "Starting your game...");
+        notice(launch_shortcut(r->link, r->title));
+    }
     else
         run_game(r);
 }
@@ -1594,8 +1964,10 @@ static void button(int b)
     if (question) {
         if (b == SDL_CONTROLLER_BUTTON_A)
             confirm();
-        else if (b == SDL_CONTROLLER_BUTTON_B || b == SDL_CONTROLLER_BUTTON_BACK)
+        else if (b == SDL_CONTROLLER_BUTTON_B || b == SDL_CONTROLLER_BUTTON_BACK) {
             question = NULL;
+            clear_offline_confirm = false;
+        }
         return;
     }
     if (b == SDL_CONTROLLER_BUTTON_B || b == SDL_CONTROLLER_BUTTON_BACK) {
@@ -1627,6 +1999,15 @@ static void button(int b)
         } else if (b == SDL_CONTROLLER_BUTTON_START) {
             load_page();
         }
+        return;
+    }
+    if (choosing_offline() && b == SDL_CONTROLLER_BUTTON_Y) {
+        sync_offline();
+        return;
+    }
+    if (page->action == OFFLINE_SYNC && b == SDL_CONTROLLER_BUTTON_X) {
+        clear_offline_confirm = true;
+        ask_confirmation("Remove offline videos and selections? Installed games and saves stay.", "Clear");
         return;
     }
     if (b == SDL_CONTROLLER_BUTTON_X) {
@@ -1773,6 +2154,8 @@ int main(void)
                                           test_name, test_name_length);
     log_stage("Entering Retro");
     read_settings();
+    xbox_presence_refresh();
+    xbox_presence_finish_offline();
     log_stage("Setting video mode");
     if (!display_start(prefs.display, &video)) {
         XLaunchXBE(NULL);
@@ -1818,8 +2201,18 @@ int main(void)
     bool picks_network_started = false, picks_network_ready = false;
     update_probe_next = SDL_GetTicks() + 3000;
     Uint32 update_probe_poll_at = update_probe_next;
+    Uint32 history_next = SDL_GetTicks() + 5000;
     while (!dashboard_reset_requested()) {
         Uint32 ticks = SDL_GetTicks();
+        if (!startup_logo && *prefs.token && SDL_TICKS_PASSED(ticks, history_next)) {
+            history_next = ticks + 15000;
+            char address[16];
+            uint32_t netmask;
+            if (local_network_address(address, &netmask)) {
+                xbox_sync_offline_history();
+                xbox_presence_sync_offline();
+            }
+        }
         if (!startup_logo && !first_frame) {
             finish_update_check(ticks);
             if (SDL_TICKS_PASSED(ticks, update_probe_poll_at) &&

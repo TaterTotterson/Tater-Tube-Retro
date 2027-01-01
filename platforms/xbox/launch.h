@@ -11,7 +11,7 @@
 
 // A successful title launch replaces the current app.
 const char *launch_game(const Game *game);
-const char *launch_cached_xbox(const char *path);
+const char *launch_cached_xbox(const char *path, const char *id, const char *title);
 const char *launch_xbe(const char *file, const char *absolute);
 void write_app_checkpoint(const char *filename, const char *stage);
 #ifndef HOST

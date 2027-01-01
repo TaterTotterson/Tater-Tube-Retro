@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "video_playback.h"
+#include "offline.h"
 #include <SDL_image.h>
 #include <stdlib.h>
 #include <string.h>
@@ -74,7 +75,9 @@ static bool control(size_t received, size_t total)
                     skip = previous_public_channel - page->selected;
                     return false;
                 }
-                if (rows[page->selected].action == MOVIE) {
+                if (rows[page->selected].action == MOVIE &&
+                    strncmp(rows[page->selected].link, APP_FILE("offline"),
+                            strlen(APP_FILE("offline")))) {
                     seek = event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT ? 30 : -30;
                     return false;
                 }
@@ -633,21 +636,44 @@ static bool report_progress(size_t n, size_t total)
     return !dashboard_reset_requested() && SDL_GetTicks() - start < 2500;
 }
 
-static void report(Row *row, unsigned seconds, bool done)
+static bool send_offline_history(const char *body)
+{
+    if (!*prefs.token) return false;
+    static Response reply;
+    start = SDL_GetTicks() - 2000;
+    const bool sent = post_wait(&reply, prefs.address, prefs.token,
+                                "/api/tater/playstate", body, 500, report_progress);
+    disconnect(&reply);
+    return sent;
+}
+
+void xbox_sync_offline_history(void)
+{
+    char path[160];
+    if (offline_event_path(APP_FILE("offline-events"), prefs.address, prefs.token,
+                           path, sizeof(path)))
+        (void)offline_event_flush(path, send_offline_history, 8);
+}
+
+static void report(Row *row, unsigned seconds, unsigned long long watched_ms, bool done)
 {
     if (!row->playstate)
         return;
     static char body[2800];
-    snprintf(body, sizeof(body), "%s\"positionMs\":%u,\"completed\":%s,"
-             "\"playbackActive\":false,\"viewingEventId\":\"xbox-%lu-%u\"}",
+    int size = snprintf(body, sizeof(body), "%s\"positionMs\":%u,\"completed\":%s,"
+             "\"playbackActive\":false,\"watchedMs\":%llu,"
+             "\"viewingEventId\":\"xbox-%lu-%u\"}",
              row->playstate, seconds * 1000u, done ? "true" : "false",
-             (unsigned long)time(NULL), SDL_GetTicks());
+             watched_ms, (unsigned long)time(NULL), SDL_GetTicks());
+    if (size <= 0 || (size_t)size >= sizeof(body)) return;
     row->number = done ? 0 : seconds;
-    start = SDL_GetTicks();
-    if (!request(&stream, prefs.address, prefs.token, "/api/tater/playstate", body,
-                 report_progress) && !*message)
-        SDL_strlcpy(message, "Playback ended. Could not sync your position.", 240);
-    disconnect(&stream);
+    char path[160];
+    if (!offline_event_path(APP_FILE("offline-events"), prefs.address, prefs.token,
+                            path, sizeof(path)) || !offline_event_append(path, body)) {
+        if (!*message) SDL_strlcpy(message, "Could not save playback history on this Xbox.", 240);
+    } else {
+        xbox_sync_offline_history();
+    }
 }
 
 typedef struct {
@@ -793,6 +819,7 @@ void play_media(void)
     }
 #endif
     unsigned position = rows[page->selected].action == MOVIE ? rows[page->selected].number : 0;
+    unsigned long long watched_ms = 0;
     unsigned retries = 0;
     unsigned failed_programs = 0;
     bool first_attempt = true, advance_public_tv = false, show_public_badge = false;
@@ -854,8 +881,10 @@ void play_media(void)
                                                        : "&retro_quality=dvd";
         snprintf(path, sizeof(path), "%s%cretro_output=%s&retro_start=%u%s&retro_codec=mpeg4", link,
                  strchr(link, '?') ? '&' : '?', format, position, quality);
+        bool offline_video = !strncmp(link, APP_FILE("offline"), strlen(APP_FILE("offline")));
         bool ok = program_ready && !back_requested && !skip && !playback_stopped &&
-                  stream_request(&stream, prefs.address, prefs.token, path, control);
+                  (offline_video ? local_file_response(&stream, link, "xbox-xvid-16x9-v1") :
+                   stream_request(&stream, prefs.address, prefs.token, path, control));
         XboxVideoFormat video_format = XBOX_VIDEO_XVID_STANDARD;
         bool unsupported_output = false;
         if (ok) {
@@ -890,6 +919,8 @@ void play_media(void)
         if (dashboard_reset_requested())
             break;
         unsigned at = position + frame / video_frame_rate(video_format);
+        if (row->action == MOVIE)
+            watched_ms += (unsigned long long)frame * 1000 / video_frame_rate(video_format);
         if (seek) {
             int sought = (int)at + seek;
             position = sought < 0 ? 0 : (unsigned)sought;
@@ -921,7 +952,7 @@ void play_media(void)
         if (!ok && !skip && !back_requested && !playback_stopped && !*message)
             strcpy(message, frame ? "Playback was interrupted." : "The server could not start this stream.");
         if (playing && row->action == MOVIE && at > 0)
-            report(row, at, ok && !back_requested);
+            report(row, at, watched_ms, ok && !back_requested);
         if (back_requested || playback_stopped)
             break;
         if (!skip && ok && row->action == CLIP && page->selected + 1 < count)

@@ -198,6 +198,7 @@ docker run --rm --platform linux/amd64 \
         cp -R /out/nxaudio /tmp/tater-dsp
         sh /repo/scripts/build-xbox-crypto.sh /tmp/bearssl /tmp/jitterentropy /tmp/tater-xbox/crypto
         cd /tmp/tater-xbox
+        sh presence-dxt/build.sh /tmp/tater-presence.dxt presence_payload.h
         make clean-net
         rm -f "$NXDK_DIR/lib/sdl/SDL2_image/IMG_jpg.obj"
         make -j4

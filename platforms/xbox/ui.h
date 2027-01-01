@@ -34,6 +34,7 @@ void ui_set_update_available(bool available);
 bool prepare_launch(void);
 void prepare_game_handoff(void (*checkpoint)(const char *));
 void draw_stellar_loading(const char *title);
+void draw_game_launch(const char *title, const char *kind, const char *detail);
 bool dashboard_reset_requested(void);
 void busy(const char *what, const char *pending, uint64_t pos, uint64_t total);
 void draw_channel_error(const char *section, const char *title, const char *detail);

@@ -3,6 +3,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkRequest>
 #include <QObject>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -24,6 +25,7 @@ public:
     Q_INVOKABLE void load_tater_bumper_settings();
     Q_INVOKABLE bool tater_bumper_enabled(const QString &key, bool fallback = true) const;
     Q_INVOKABLE void load_items(const QString &categoryId, const QString &categoryTitle);
+    Q_INVOKABLE void load_offline_items(const QString &categoryId, const QString &categoryTitle);
     Q_INVOKABLE void load_local_items(const QString &categoryId, const QString &path,
                                       int sourceIndex, const QString &categoryTitle);
     Q_INVOKABLE void search_items(const QString &query);
@@ -101,10 +103,13 @@ private:
     QVariantList parseStreams(const QByteArray &data, QString *errorOut) const;
     QVariantList parseJsonRows(const QByteArray &data, const QString &arrayKey,
                                QString *errorOut) const;
+    void flushPlayStateQueue();
 
     QString m_appRoot;
     QString m_dataRoot;
     QNetworkAccessManager m_network;
+    QTimer m_playStateRetry;
+    bool m_playStateInFlight = false;
     QNetworkReply *m_pairingReply = nullptr;
     QNetworkReply *m_categoriesReply = nullptr;
     QNetworkReply *m_lineupReply = nullptr;

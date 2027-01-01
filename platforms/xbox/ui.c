@@ -1016,15 +1016,59 @@ void prepare_game_handoff(void (*checkpoint)(const char *))
 
 void draw_stellar_loading(const char *title)
 {
-    int x = center_offset();
-    header(NULL);
-    rect(x + 66, 158, 508, 146, PANEL);
-    rect(x + 66, 158, 508, 4, ACCENT);
-    icon(ICON_GAMES, x + 90, 182, ACCENT);
-    text(big, "Launching Xbox game", x + 128, 179, 421, INK);
-    text(normal, title, x + 90, 224, 460, INK);
-    text(small, "Stellar NetISO", x + 90, 263, 460, GRAY);
+    draw_game_launch(title, "XBOX GAME", "Starting your game...");
+}
+
+static void uppercase_ascii(char *value)
+{
+    for (; *value; ++value)
+        if (*value >= 'a' && *value <= 'z') *value -= 'a' - 'A';
+}
+
+void draw_game_launch(const char *title, const char *kind, const char *detail)
+{
+    const int x = center_offset();
+    const char *name = title && *title ? title : "Starting game";
+    SDL_SetRenderDrawColor(screen, BG >> 16, BG >> 8, BG, 255);
+    SDL_RenderClear(screen);
+    rect(x + 36, 38, 3, 19, ACCENT);
+    text(normal, "TATER TUBE RETRO", x + 48, 37, 340, INK);
+    rect(x + 36, 96, 568, 324, RULE);
+    rect(x + 37, 97, 566, 322, PANEL);
+    rect(x + 37, 97, 566, 3, ACCENT);
+    text(small, kind && *kind ? kind : "GAME", x + 56, 130, 320, ACCENT);
+    const char *end = name, *word = NULL;
+    for (int i = 0; *end && i < 23; ++i) {
+        if (*end == ' ') word = end;
+        ++end;
+        while (*end && ((unsigned char)*end & 0xc0) == 0x80) ++end;
+    }
+    if (*end && word && word > name) end = word;
+    char first[128];
+    size_t length = (size_t)(end - name);
+    if (length >= sizeof(first)) length = sizeof(first) - 1;
+    memcpy(first, name, length);
+    first[length] = 0;
+    uppercase_ascii(first);
+    text(big, first, x + 56, 177, 314, INK);
+    while (*end == ' ') ++end;
+    if (*end) {
+        char second[200];
+        SDL_strlcpy(second, end, sizeof(second));
+        uppercase_ascii(second);
+        text(big, second, x + 56, 210, 314, INK);
+    }
+    text(normal, detail && *detail ? detail : "Preparing your game...",
+         x + 56, 315, 310, GRAY);
+    rect(x + 56, 361, 286, 4, RULE);
+    rect(x + 56 + (SDL_GetTicks() / 110 % 5) * 57, 361, 47, 4, ACCENT);
+    rect(x + 402, 118, 174, 270, BG);
+    rect(x + 403, 119, 172, 268, RULE);
+    rect(x + 404, 120, 170, 266, BG);
+    if (cover) fit(cover, x + 409, 125, 160, 256);
+    else text(small, "READY TO PLAY", x + 421, 250, 147, GRAY);
     SDL_RenderPresent(screen);
+    SDL_Delay(250);
 }
 
 void busy(const char *what, const char *pending, uint64_t pos, uint64_t total)

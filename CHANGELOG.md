@@ -1,5 +1,31 @@
 # Changes
 
+## Unreleased
+
+## 2.2.0 — January 1, 2027
+
+- **Every device:** Sync Offline lets you choose movies, episodes, and games
+  in Settings, then download or install them with visible progress. Offline
+  Library shows only videos stored locally and games installed on that device.
+  Clearing offline data removes downloaded videos and selections while keeping
+  games and saves. Watch and play history waits on the device and syncs after
+  the server reconnects.
+- **Game launches:** The shared loading screen shows game artwork, title, and
+  download or launch status across the desktop, Pi, handheld, and console apps.
+- **Original Xbox:** Game Center puts Xbox Games before the emulator systems.
+  An optional Live Game Reporting extension can show the running game on a
+  server that can reach Xbox Debug Monitor; consoles without it still record
+  games launched from Retro.
+- **Nintendo Switch:** First release with in-app video and music, Switch game and
+  ROM installs, Tater's Picks, offline use, background game activity, an
+  optional HOME replacement and boot logo, Homebrew Apps, FTP, and GitHub
+  update checks. The Tube's Stream catalog now prepares and plays results, and
+  Over The Air playback keeps sound aligned with the picture. Series and season
+  posters now appear online and in the Offline Library, synced videos play from
+  the SD card, and HOME reliably returns from ROMs launched after a
+  Switch game. The release includes selected RetroArch cores and Settings
+  toggles for Game Activity, HOME replacement, and the boot logo.
+
 ## 2.1.1 — December 29, 2026
 
 - **Every device:** Retro checks for updates in the background and shows an

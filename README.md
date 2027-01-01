@@ -4,8 +4,8 @@
 
 # Tater Tube Retro
 
-Turn your Raspberry Pi, handheld, Steam Deck, Linux PC, original Xbox, or Xbox
-360 into a retro TV and game console. Tune in to a channel built from your own
+Turn your Raspberry Pi, handheld, Steam Deck, Linux PC, original Xbox, Xbox
+360, or Nintendo Switch into a retro TV and game console. Tune in to a channel built from your own
 shows, play an album, or pick up a game where you left off.
 
 **[Download the latest release](https://github.com/TaterTotterson/Tater-Tube-Retro/releases/latest)**
@@ -24,9 +24,9 @@ YouTube playlists, and live broadcasts from your HDHomeRun. **PC Link** works wi
 ## Choose your device
 
 For a first install, open the [release page](https://github.com/TaterTotterson/Tater-Tube-Retro/releases)
-and look for **v2.1.1 or newer**. Pi and handheld images boot straight into
+and look for **v2.2.0 or newer**. Pi and handheld images boot straight into
 Retro. Steam Deck and Linux use an installer. Xbox consoles use a folder you
-copy to their hard drive.
+copy to their hard drive. Switch uses a ZIP you extract to the SD card.
 
 | Your device | What to download | Setup |
 | --- | --- | --- |
@@ -37,8 +37,11 @@ copy to their hard drive.
 | Linux PC (x86_64) | `install-steam-deck.sh` | [Linux guide](docs/STEAM-DECK-INSTALL.md#linux-pc) |
 | Original Xbox with homebrew support | `...-xbox.zip` | [Original Xbox guide](platforms/xbox/README.md#get-started) |
 | Xbox 360 with homebrew support | `...-xbox360.zip` | [Xbox 360 guide](platforms/xbox360/README.md#get-started) |
+| Original Switch, Lite, or OLED with homebrew support | `...-switch.zip` | [Switch guide](platforms/switch/README.md#get-started) |
 
 The console guides also cover emulator setup, software updates, and PC Link.
+The [Switch guide](platforms/switch/README.md#get-started) covers its optional
+Boot to Retro setting and how to return to the normal Switch HOME.
 
 ### Raspberry Pi and handhelds
 
@@ -116,7 +119,7 @@ or computer on the same network. Replace `YOUR-PI-IP` with the Pi's address.
 
 | Section | Try this |
 | :---: | --- |
-| <img src="assets/images/sections/tube.png" width="64" alt=""><br>**The Tube** | Browse movies and shows. Open **Tube TV → Start TV Mode** for channels that follow your server's schedule. |
+| <img src="assets/images/sections/tube.png" width="64" alt=""><br>**The Tube** | Browse movies and shows, or use **Stream** when your server has a Newznab provider. **Tube TV → Start TV Mode** follows your server's channel schedule. |
 | <img src="assets/images/sections/tape.png" width="64" alt=""><br>**Tape Deck** | Play an album on the Mixtape screen. Tap left or right to skip, hold to seek, or press **X** for the queue. |
 | <img src="assets/images/sections/games.png" width="64" alt=""><br>**[Game Center](#games-and-storage)** | Browse games by system or launch a port. Press **Menu** or **F** on a game to add or remove a favorite. |
 | <img src="assets/images/sections/public.png" width="64" alt=""><br>**Public Access** | Pick a YouTube video or start **TV Mode** for shuffled channels. Keep the server online while watching. |
@@ -174,6 +177,26 @@ If your games are on a NAS, give Tater Tube Server access to that folder.
 loading. Pick a game and the dial-up screen shows download speed and time
 remaining. You can play offline once the game, emulator, and any required BIOS
 are on your device.
+
+**Sync Offline** — In Settings, open **Sync Offline** and choose movies,
+individual episodes, or games with **A**. Press **Y** there to prepare videos on
+the server and download or install your selections. Progress shows each item
+and its transfer. **Offline Library** opens **The Tube** for downloaded movies
+and episodes, and **Game Center** for games installed on the device. It only
+shows systems, shows, and seasons with content stored locally. Games installed
+from Game Center appear there; games installed through Sync Offline also show
+as installed in Game Center. Both lists work without the server. On the main
+Sync Offline screen, press **X** and confirm to remove downloaded offline
+videos and clear your choices. Installed games and saves stay; the normal
+oldest-played cleanup can remove games later if space is needed.
+
+Watch progress and game time from Offline Library are saved on the device while
+the server is unavailable. Retro sends that history after reconnecting, then
+removes each local report only when the server accepts it. This applies to the
+desktop, Pi, handheld, Xbox, Xbox 360, and Switch players. Native Switch and
+Xbox 360 games need their optional game activity modules for background play
+time; the original Xbox records the elapsed time when a game launched from
+Retro returns to the dashboard.
 
 **Game activity** — Devices that send live play updates, including the Xbox
 360 for supported console games, show the active game and elapsed time on the
@@ -273,6 +296,12 @@ and bundles [MoonX360](https://github.com/fransley2/MoonX360) for PC Link and
 [Salvia](https://github.com/danibiker/Salvia) for ROMs. Original Xbox emulators are
 supplied by the user. Bundled components keep their own licenses and notices
 in the console release ZIPs.
+
+The Switch app uses [libnx](https://github.com/switchbrew/libnx), selected
+[RetroArch](https://www.retroarch.com/) cores, and an optional HOME backend
+based on [uLaunch](https://github.com/XorTroll/uLaunch). Its optional logo is
+built with [switch-logo-patcher](https://github.com/friedkeenan/switch-logo-patcher).
+Switch package notices list the bundled components and their licenses.
 
 Tater Tube is licensed under the [GNU General Public License v3.0](LICENSE).
 The [Tater Trademark Policy](TRADEMARKS.md) covers the Tater name and logo.

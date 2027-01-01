@@ -15,7 +15,8 @@ def array(name, pixels, header):
 
 
 def build_font(size, root, header):
-    font = ImageFont.truetype(root / "assets/fonts/VCR_OSD_MONO_1.001.ttf", size)
+    font = ImageFont.truetype(str(root / "assets/fonts/VCR_OSD_MONO_1.001.ttf"), size,
+                              layout_engine=ImageFont.Layout.BASIC)
     step = round(font.getlength("M"))
     ascent, _ = font.getmetrics()
     width, height = step + 2, ascent + 4

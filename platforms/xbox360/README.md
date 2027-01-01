@@ -55,11 +55,27 @@ destination folder and press **X** to paste it.
 
 ## Settings
 
-The 360 settings match the Xbox sections: server pairing, File Browser, FTP,
-Software Update, Features, Highlight Color, Menu Sounds, Display, and Controls.
+The first Settings rows are Tater Tube Server, Offline Library, Sync Offline,
+and File Browser. FTP, Software Update, Features, Highlight Color, Menu Sounds,
+Display, and Controls follow.
 Features controls which Home sections appear. Color, sounds, feature choices,
 display mode, and FTP state are saved separately from the pairing token in
 `retro360-options.cfg` beside `default.xex`.
+
+### Offline Library
+
+Open **Sync Offline** to choose movies, episodes, and games with **A**, then
+press **Y** to download or install them. Retro shows progress for each item.
+**Offline Library** groups downloaded videos under The Tube and installed GoD,
+Arcade, Indie, and ROM games under Game Center. Empty systems, shows, and
+seasons stay hidden. These lists work when the server is offline.
+
+Press **X** on the main Sync Offline screen to clear downloaded videos and
+selections after confirmation. Installed games and saves remain. When a new
+game needs space, Retro can remove older games it installed under its normal
+storage rules. Offline watch progress and supported game sessions are sent
+to the server after reconnecting; the game activity plugin records native
+360 play time while a game is running.
 
 To boot Retro as the Xbox 360 dashboard with DashLaunch, set `[Paths]` →
 `Default` in `Hdd:\launch.ini` to

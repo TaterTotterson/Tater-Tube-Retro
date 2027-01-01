@@ -31,6 +31,16 @@ void RetroBackend::initServerGames()
 {
     m_playbackHeartbeat.setInterval(30'000);
     connect(&m_playbackHeartbeat, &QTimer::timeout, this, [this] { reportGamePlayback(true); });
+    auto *activityRetry = new QTimer(this);
+    activityRetry->setInterval(30'000);
+    connect(activityRetry, &QTimer::timeout, this, [this] {
+        const GameServer server(m_dataRoot);
+        if (server.paired()) {
+            server.flushPlayback(m_playbackNetwork);
+            (void)QtConcurrent::run([server] { server.activity(); });
+        }
+    });
+    activityRetry->start();
     // A failed launch must not redirect the next local game into a server save directory.
     connect(this, &RetroBackend::errorOccurred, this, [this] {
         if (!m_process) { m_serverSession.clear(); m_sessionServer.reset(); }
@@ -81,6 +91,10 @@ QVariantMap RetroBackend::filterServerGames(QVariantMap catalog) const
     QVariantList rows;
     QSet<QString> foundPorts;
     const auto games = catalog.take("games").toList();
+    QSet<QString> installed;
+    for (const auto &value : GameServer(m_dataRoot).installedGames())
+        installed.insert(value.toMap().value("system").toString() + ':' +
+                         value.toMap().value("id").toString());
     for (const auto &entry : games) {
         auto game = entry.toMap();
         const auto id = game.value("id").toString();
@@ -89,6 +103,7 @@ QVariantMap RetroBackend::filterServerGames(QVariantMap catalog) const
         if (!GameServer::validId(id) || !GameServer::safePath(name) || name.contains('/')) continue;
         auto path = "server:" + id;
         game["path"] = path;
+        if (installed.contains(system + ':' + id)) game["status"] = "Play";
         if (supported.contains(system)
             && supported.value(system).extensions.contains(QFileInfo(name).suffix(), Qt::CaseInsensitive))
             rows.append(game);

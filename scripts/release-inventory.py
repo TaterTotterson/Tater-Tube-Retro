@@ -101,6 +101,7 @@ def stage(config, directory, group, output):
 
 def collect(config, reports, output, root=release.ROOT):
     expected_groups = {'tarball-linux-arm64', 'steam-linux-x86_64', 'xbox-original', 'xbox360',
+                       'switch-boot-logo', 'switch',
                        *('pi-image-' + p for p in config['pi_profiles']),
                        *('handheld-' + p['id'] for p in config['handhelds'])}
     groups, files, documents = {}, {}, {}
@@ -129,8 +130,8 @@ def collect(config, reports, output, root=release.ROOT):
     app = files[app_name]
     manifest = {**config['pi_manifest'], 'binary_sha256': app['sha256'], 'binary_bytes': app['bytes']}
     release.write_json(assets / 'update-manifest.json', manifest)
-    if files.keys() & {'steam-update-manifest.json', 'update-manifest.json', 'xbox-update-manifest.json', 'xbox360-update-manifest.json'}:
-        raise ValueError('Only the publisher may generate the Steam, Pi, Xbox, and Xbox 360 manifests')
+    if files.keys() & {'steam-update-manifest.json', 'update-manifest.json', 'xbox-update-manifest.json', 'xbox360-update-manifest.json', 'switch-update-manifest.json'}:
+        raise ValueError('Only the publisher may generate platform update manifests')
     release.write_steam_manifest(config, assets, groups['steam-linux-x86_64']['assets'])
     downloads = [('Raspberry Pi app / OTA', app_name), *release.steam_downloads(config)]
     xbox_name = f'Tater-Tube-Retro-{config["tag"]}-xbox'
@@ -158,6 +159,23 @@ def collect(config, reports, output, root=release.ROOT):
         'plugin_bytes': files[xbox360_plugin]['bytes'],
     })
     downloads.append(('Xbox 360 installer with MoonX360 and Salvia', xbox360_zip))
+    switch_name = f'Tater-Tube-Retro-{config["tag"]}-switch'
+    switch_binary, switch_home, switch_zip = switch_name + '.nro', switch_name + '-home.nso', switch_name + '.zip'
+    if {item['name'] for item in groups['switch']['assets']} != {switch_binary, switch_home, switch_zip}:
+        raise ValueError('Missing or mismatched Switch release assets')
+    release.write_json(assets / 'switch-update-manifest.json', {
+        'target': 'switch',
+        'app_version': config['version'],
+        'binary_sha256': files[switch_binary]['sha256'],
+        'binary_bytes': files[switch_binary]['bytes'],
+        'home_sha256': files[switch_home]['sha256'],
+        'home_bytes': files[switch_home]['bytes'],
+    })
+    downloads.append(('Nintendo Switch installer with RetroArch cores', switch_zip))
+    switch_logo_zip = f'Tater-Tube-Retro-{config["tag"]}-switch-boot-logo.zip'
+    if {item['name'] for item in groups['switch-boot-logo']['assets']} != {switch_logo_zip}:
+        raise ValueError('Missing or mismatched Switch boot logo asset')
+    downloads.append(('Optional Switch boot logo', switch_logo_zip))
     for profile in config['pi_profiles']:
         images = [p['name'] for p in groups['pi-image-' + profile]['assets']
                   if p['name'].endswith(('.img.xz', '.parts.json'))]
@@ -226,6 +244,8 @@ def collect(config, reports, output, root=release.ROOT):
     notes += 'they preserve the base OS and require the matching device image. Stable feeds advance after every build succeeds.\n\n'
     notes += 'On the original Xbox, open **Settings → Software Update**. For a first install, copy the contents of the Xbox ZIP to your app folder.\n\n'
     notes += 'On Xbox 360, open **Settings → Software Update** to check GitHub. For a first install, copy the contents of the Xbox 360 ZIP to your app folder.\n\n'
+    notes += 'On Switch, extract the Switch ZIP to the SD card root, then launch Retro from the homebrew menu. HOME replacement and game activity are optional; their setup steps are in the Switch guide.\n\n'
+    notes += 'The Switch boot logo ZIP is optional. Extract it to the Switch SD card root, then use Retro **Settings → Boot Logo** to enable it. Its manifest lists supported firmware build IDs.\n\n'
     notes += f'[SHA-256 checksums]({base}SHA256SUMS.txt) cover all downloads.\n'
     previous = subprocess.run(['git', 'describe', '--tags', '--abbrev=0', config['tag'] + '^'], cwd=root, capture_output=True, text=True)
     old_tag = previous.stdout.strip() if previous.returncode == 0 else ''

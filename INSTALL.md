@@ -3,7 +3,9 @@
 For other devices, see [muOS handheld setup](HANDHELDS.md#install-and-update),
 [Steam Deck and Linux setup](docs/STEAM-DECK-INSTALL.md),
 [original Xbox setup](platforms/xbox/README.md#get-started), or
-[Xbox 360 setup](platforms/xbox360/README.md#get-started).
+[Xbox 360 setup](platforms/xbox360/README.md#get-started). The
+[Switch setup](platforms/switch/README.md#get-started) has its
+own guide.
 
 The release images are built for:
 
@@ -129,6 +131,13 @@ sudo systemctl start 240mp
 
 The Tube, Tape Deck, Game Center, Public Access, Over The Air and Tater's Picks share this pairing.
 If you choose **Set up later**, you can still use PC Link.
+
+After pairing, use **Settings → Sync Offline** to choose movies, episodes, and
+games for download. Press **Y** there to start; **Offline Library** shows only
+items stored on this Pi and remains available without the server. Watch and
+play history recorded offline is sent after reconnecting. See
+[Offline Library and storage](README.md#games-and-storage) for clearing copies
+and space management.
 
 ## Over The Air Setup
 

@@ -1,0 +1,3 @@
+LIBRARY xbdm.dll
+EXPORTS
+    DmRegisterCommandProcessor@8 @30 NONAME

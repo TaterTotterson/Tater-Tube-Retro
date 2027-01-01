@@ -24,6 +24,7 @@ FocusScope {
     property bool movieBumperPlayed: false
     property bool nextEpisodePending: false
     property bool initialPlaybackStarted: false
+    property int lastSavedPositionMs: 0
     property string bumperContinuation: ""
     property var pendingNextEpisodeItem: ({})
 
@@ -175,6 +176,8 @@ FocusScope {
             return
         var positionMs = currentPlaybackPositionMs()
         var durationMs = currentPlaybackDurationMs()
+        var watchedMs = Math.min(15000, Math.max(0, positionMs - lastSavedPositionMs))
+        lastSavedPositionMs = positionMs
         playbackCompleted = completed === true
         usenetBackend.save_play_state({
             playStateId: item.playStateId || "",
@@ -187,12 +190,13 @@ FocusScope {
             path: item.path || "",
             positionMs: completed ? durationMs : positionMs,
             durationMs: durationMs,
+            watchedMs: watchedMs,
             completed: completed === true
         })
     }
 
     function startPlayback() {
-        if (String(item.mediaType || "").toLowerCase() === "movie" && !movieBumperPlayed &&
+        if (item.offline !== true && String(item.mediaType || "").toLowerCase() === "movie" && !movieBumperPlayed &&
                 TaterBumpers.enabledByDefault(
                     appCore.get_setting("", "tater_bumpers_local_movies")) &&
                 usenetBackend.tater_bumper_enabled("local_movies", true)) {
@@ -213,11 +217,12 @@ FocusScope {
         playbackStarted = true
         playbackCompleted = false
         playbackBaseOffsetMs = 0
+        lastSavedPositionMs = itemViewOffsetMs(item)
         statusText = "PLAYING " + title
 
         var startOffsetMs = itemViewOffsetMs(item)
         var startOffset = startOffsetMs / 1000.0
-        if (startOffset > 0 && usenetBackend.uses_server_seek()) {
+        if (startOffset > 0 && item.offline !== true && usenetBackend.uses_server_seek()) {
             rawUrl = urlWithStartOffset(rawUrl, startOffset)
             playbackBaseOffsetMs = startOffsetMs
             startOffset = 0.0

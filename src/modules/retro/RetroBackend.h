@@ -14,6 +14,7 @@
 #include <memory>
 #include "RomCache.h"
 #include "GameServer.h"
+#include <QNetworkAccessManager>
 #include <QElapsedTimer>
 #include "platform/FramebufferSession.h"
 #include "JsonFileCache.h"
@@ -61,6 +62,7 @@ public:
     Q_INVOKABLE QVariantMap movementOptions(const QString &system, const QString &game) const;
     Q_INVOKABLE bool saveMovement(const QString &system, const QString &game, const QString &mode);
     Q_INVOKABLE void launch_game(const QString &systemId, const QString &path);
+    Q_INVOKABLE void launch_offline_game(const QString &systemId, const QString &path);
     Q_INVOKABLE void launch_port(const QString &portId, const QString &romPath);
     Q_INVOKABLE void stop_game();
     Q_INVOKABLE void get_retro_system_options();

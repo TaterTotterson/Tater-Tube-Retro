@@ -971,7 +971,9 @@ Item {
             QVERIFY(row.toMap()["action"].toString() != "startup");
         QCOMPARE(rows.value(0).toMap()["action"].toString(), "server");
         QCOMPARE(rows.value(0).toMap()["value"].toString(), status);
-        QCOMPARE(rows.value(1).toMap()["sectionKey"].toString(), "appearance");
+        QCOMPARE(rows.value(1).toMap()["action"].toString(), "offline_library");
+        QCOMPARE(rows.value(2).toMap()["action"].toString(), "offline_sync");
+        QCOMPARE(rows.value(3).toMap()["sectionKey"].toString(), "appearance");
         shot(status == "PAIRED" ? "settings-paired" : "settings-setup");
         QSignalSpy open(page, SIGNAL(navigateTo(QString,QVariant,QVariant)));
         key(Qt::Key_Return);
@@ -979,6 +981,8 @@ Item {
         QCOMPARE(open.first().at(0).toString(), "views/ModuleSettings.qml");
         QVERIFY(open.first().at(1).value<QJSValue>().property("serverSettings").toBool());
         QCOMPARE(open.first().at(2).value<QJSValue>().property("currentIndex").toInt(), 0);
+        key(Qt::Key_Down);
+        key(Qt::Key_Down);
         key(Qt::Key_Down);
         key(Qt::Key_Return);
         QCOMPARE(prop("activeSection"), "appearance");

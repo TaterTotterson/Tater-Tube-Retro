@@ -44,6 +44,7 @@ static inline const char *ui_install_action(const Row *row)
 
 bool ui_set_cover(const unsigned char *data, size_t size);
 const void *ui_startup_logo(unsigned output_width, unsigned output_height);
+const void *ui_launch(const char *title, const char *detail, const char *kind, unsigned pulse);
 bool ui_set_pick_art(bool play, const unsigned char *data, size_t size);
 void ui_clear_pick_art(void);
 void ui_set_color(unsigned index);

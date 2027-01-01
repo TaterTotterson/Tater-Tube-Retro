@@ -1,10 +1,8 @@
 # Tater Tube handheld images
 
-The handheld build shares Tater's application, setup, recovery and OTA update
-code. Each model uses its own checksum-pinned muOS 2606.0 Andromeda image and
-native hardware configuration. The builder preserves that image's partition
-layout, bootloader, kernel, device tree, GPU drivers and hardware services.
-Normal startup and recovery use Tater's UI.
+Choose the image for your exact handheld model. It boots into Tater, helps you
+connect to Wi-Fi and pair a server, and supports updates from Settings. Each
+image is built on a verified muOS 2606.0 Andromeda base for that device.
 
 The release set includes the 14 models with built-in Wi-Fi from the
 [official muOS device list](https://muos.dev/devices):
@@ -55,6 +53,14 @@ model has its own update target and channel. The app and installer both reject
 packages for a different model or firmware base. OTA updates preserve settings,
 saves and the ROM cache. A base OS change requires a migration or fresh image.
 When a newer build is ready, **UPDATE** appears beside the clock.
+
+For trips without a server connection, open **Settings → Offline Library** to
+play downloaded movies, episodes, and installed games. Use **Sync Offline** to
+choose items, then press **Y** to download or install them with visible
+progress. Press **X** there to clear downloaded videos and selections after
+confirmation; installed games and saves stay. Retro sends offline watch and
+play history to your server when you reconnect. See
+[Offline Library and storage](README.md#games-and-storage) for details.
 
 ### Startup
 

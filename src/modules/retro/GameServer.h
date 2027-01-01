@@ -2,8 +2,11 @@
 
 #include "RomCache.h"
 #include <QJsonObject>
-#include <QNetworkAccessManager>
 #include <QVariantMap>
+
+class QNetworkAccessManager;
+class QNetworkRequest;
+class QIODevice;
 
 // Value snapshot for one player connection. Workers keep the original
 // endpoint if the player is re-paired while a request is running.
@@ -16,11 +19,13 @@ public:
     bool cloud = true;
     qint64 limit = 0;
     QVariantMap catalog(bool refresh = true) const;
+    QVariantList installedGames() const;
     QVariantMap prepare(const QVariantMap &game, const QVariantList &bios, const QString &core,
                         const QString &port, const RomCache::Cancelled &cancel,
                         const RomCache::Progress &progress) const;
     QString artwork(const QString &art) const;
     void reportPlayback(QNetworkAccessManager &manager, const QJsonObject &report) const;
+    void flushPlayback(QNetworkAccessManager &manager) const;
     bool enqueue(const QString &id, const QString &key, const QVariant &value) const;
     QVariantMap activity(bool refresh = true) const;
     QString sync(const QVariantMap &session, bool upload) const;

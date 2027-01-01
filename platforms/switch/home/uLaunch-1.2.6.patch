@@ -1,0 +1,481 @@
+diff --git a/projects/uSystem/source/main.cpp b/projects/uSystem/source/main.cpp
+index 2d6aca3..0527a6a 100644
+--- a/projects/uSystem/source/main.cpp
++++ b/projects/uSystem/source/main.cpp
+@@ -14,6 +14,7 @@
+ #include <ul/util/util_Scope.hpp>
+ #include <ul/util/util_Size.hpp>
+ #include <ul/fs/fs_Stdio.hpp>
++#include <cstdio>
+ #include <queue>
+ #include <unordered_set>
+ 
+@@ -49,6 +50,13 @@ std::queue<ul::smi::MenuMessageContext> *g_MenuMessageQueue;
+ namespace {
+ 
+     constexpr const char ChooseHomebrewCaption[] = "Choose a homebrew for uMenu";
++    constexpr const char RetroHomeFlag[] = "sdmc:/switch/tater-tube-retro/home-enabled.flag";
++    constexpr const char RetroHomeNative[] = "sdmc:/ulaunch/bin/uRetro/main";
++    constexpr const char RetroLaunchRequest[] = "sdmc:/switch/tater-tube-retro/home-launch-request.txt";
++    constexpr const char RetroLaunchError[] = "sdmc:/switch/tater-tube-retro/home-launch-error.txt";
++    constexpr const char RetroLaunchStatus[] = "sdmc:/switch/tater-tube-retro/home-launch-status.txt";
++    constexpr const char RetroResumeMarker[] = "sdmc:/switch/tater-tube-retro/home-resume.flag";
++    constexpr const char RetroBackendReady[] = "sdmc:/switch/tater-tube-retro/home-backend-running.flag";
+ 
+     struct ApplicationVerifyContext {
+         static constexpr size_t ThreadStackSize = 64_KB;
+@@ -116,6 +124,15 @@ namespace {
+     bool g_NextMenuLaunchAtSettings = false;
+     bool g_MenuRestartReloadThemeCache = false;
+     bool g_IsLibraryAppletActive = false;
++    bool g_RetroHomeActive = false;
++    bool g_RetroGameLaunchPending = false;
++    bool g_RetroLoaderAppletPending = false;
++    bool g_RetroCloseHomebrewOnHome = false;
++    u64 g_RetroHomebrewDonorId = 0;
++    bool g_RetroAwaitingAppExit = false;
++    u64 g_RetroAppExitTick = 0;
++    u32 g_RetroQuickExits = 0;
++    u64 g_RetroLaunchTick = 0;
+ 
+     NX_INLINE bool IsMenuRunning() {
+         return la::IsActive() && !g_LastLibraryAppletLaunchedNotMenu;
+@@ -452,9 +469,25 @@ namespace {
+     }
+ 
+     Result LaunchMenu(const ul::smi::MenuStartMode st_mode) {
+-        g_LastLibraryAppletLaunchedNotMenu = false;
+         UpdateStatus();
+ 
++        if((g_RetroQuickExits < 3) && ul::fs::ExistsFile(RetroHomeFlag) &&
++           ul::fs::ExistsFile(RetroHomeNative)) {
++            const auto direct_rc = ecs::RegisterLaunchAsApplet(la::GetMenuProgramId(), 0,
++                "/ulaunch/bin/uRetro", nullptr, 0);
++            UL_LOG_INFO("Retro native HOME applet launch=0x%X", direct_rc);
++            if(R_SUCCEEDED(direct_rc)) {
++                g_RetroHomeActive = true;
++                g_LastLibraryAppletLaunchedNotMenu = true;
++                g_ExpectsLoaderChooseOutput = false;
++                g_RetroLaunchTick = armGetSystemTick();
++                return direct_rc;
++            }
++        }
++
++        g_RetroHomeActive = false;
++        g_LastLibraryAppletLaunchedNotMenu = false;
++
+         UL_LOG_INFO("Launching uMenu with start mode %d...", static_cast<u32>(st_mode));
+         return ecs::RegisterLaunchAsApplet(la::GetMenuProgramId(), static_cast<u32>(st_mode), "/ulaunch/bin/uMenu", std::addressof(g_CurrentStatus), sizeof(g_CurrentStatus));
+     }
+@@ -534,6 +567,16 @@ namespace {
+     }
+ 
+     void HandleHomeButton() {
++        if(g_RetroHomeActive && la::IsActive()) {
++            if(app::IsActive()) {
++                UL_LOG_INFO("Retro HOME closing to resume application 0x%016lX", app::GetId());
++                g_RetroHomeActive = false;
++                g_LastLibraryAppletLaunchedNotMenu = false;
++                UL_RC_ASSERT(la::Terminate());
++                UL_RC_ASSERT(app::SetForeground());
++            }
++            return;
++        }
+         if(la::IsActive() && !IsMenuRunning()) {
+             // A library applet is opened which is not uMenu, close it and open uMenu
+             UL_RC_ASSERT(la::Terminate());
+@@ -543,9 +586,28 @@ namespace {
+         }
+         else if(app::IsActive() && app::HasForeground()) {
+             // Hide the application currently on focus and open uMenu
+-            UL_RC_ASSERT(sys::SetForeground());
+-
+-            UL_RC_ASSERT(LaunchMenu(ul::smi::MenuStartMode::MainMenu));
++            const auto focus_rc = sys::SetForeground();
++            UL_LOG_INFO("Retro HOME system foreground request=0x%X app=0x%016lX", focus_rc, app::GetId());
++            UL_RC_ASSERT(focus_rc);
++            if(g_RetroCloseHomebrewOnHome) {
++                UL_LOG_INFO("Retro HOME closing launched homebrew 0x%016lX before returning", app::GetId());
++                const auto close_rc = app::Terminate();
++                if(R_FAILED(close_rc))
++                    UL_LOG_WARN("Retro HOME could not close homebrew: %s", ul::util::FormatResultDisplay(close_rc).c_str());
++                else {
++                    g_RetroCloseHomebrewOnHome = false;
++                    g_RetroHomebrewDonorId = 0;
++                    g_LastHomebrewApplicationLaunchTarget = {};
++                }
++            }
++            if(ul::fs::ExistsFile(RetroHomeFlag)) {
++                FILE *marker = fopen(RetroResumeMarker, "wb");
++                if(marker) fclose(marker);
++            }
++            const auto launch_rc = LaunchMenu(ul::smi::MenuStartMode::MainMenu);
++            UL_LOG_INFO("Retro HOME menu launch result=0x%X app-active=%d app-focus=%d la-active=%d",
++                launch_rc, app::IsActive(), app::HasForeground(), la::IsActive());
++            UL_RC_ASSERT(launch_rc);
+         }
+         else if(IsMenuRunning()) {
+             // Send a message to our menu to handle itself the home press
+@@ -634,6 +696,19 @@ namespace {
+                         UL_LOG_WARN("Got GeneralChannelMessage: RequestToLaunchApplication { launch_app_request_sender: %d, app_id: 0%16lX, uid: %016lX + %016lX, launch params buf size: 0x%X }", launch_app_request_sender, app_id, uid.uid[0], uid.uid[1], launch_params_buf_size);
+ 
+                         delete[] launch_params_buf;
++                        if(g_RetroHomeActive && app_id != 0) {
++                            if(accountUidIsValid(&uid)) g_SelectedUser = uid;
++                            g_ActionQueue.push_back({
++                                .type = ActionType::LaunchApplication,
++                                .launch_application = { .app_id = app_id }
++                            });
++                            g_RetroGameLaunchPending = true;
++                            if(la::IsActive()) {
++                                const auto terminate_rc = la::Terminate();
++                                if(R_FAILED(terminate_rc))
++                                    UL_LOG_WARN("Retro HOME close before game launch failed: %s", ul::util::FormatResultDisplay(terminate_rc).c_str());
++                            }
++                        }
+                         break;
+                     }
+                     case GeneralChannelMessage::RequestJumpToStory: {
+@@ -655,6 +730,174 @@ namespace {
+         }
+     }
+ 
++    void ReportRetroLaunchError(const char *message) {
++        UL_LOG_WARN("Retro HOME launch: %s", message);
++        FILE *file = fopen(RetroLaunchError, "wb");
++        if(file) {
++            fprintf(file, "%s\n", message);
++            fclose(file);
++        }
++    }
++
++    void ReportRetroLaunchStatus(const char *message) {
++        const auto temporary = std::string(RetroLaunchStatus) + ".part";
++        FILE *file = fopen(temporary.c_str(), "wb");
++        if(file) {
++            fprintf(file, "%s\n", message);
++            if(fclose(file) == 0) rename(temporary.c_str(), RetroLaunchStatus);
++            else remove(temporary.c_str());
++        }
++    }
++
++    bool ReadRetroRequestLine(FILE *file, char *line, size_t capacity) {
++        if(!fgets(line, capacity, file)) return false;
++        char *newline = strchr(line, '\n');
++        if(!newline) return false;
++        *newline = 0;
++        return true;
++    }
++
++    void HandleRetroLaunchRequest() {
++        if(!g_RetroHomeActive || g_RetroGameLaunchPending) return;
++        FILE *file = fopen(RetroLaunchRequest, "rb");
++        if(!file) return;
++        char header[80] = {};
++        const bool has_header = ReadRetroRequestLine(file, header, sizeof(header));
++        const bool close_homebrew_on_home = has_header &&
++            !strcmp(header, "TATER_RETRO_HOMEBREW_CLOSE_ON_HOME");
++        const bool homebrew = has_header &&
++            (!strcmp(header, "TATER_RETRO_HOMEBREW") || close_homebrew_on_home);
++        unsigned long long requested_id = 0;
++        char extra = 0;
++        const bool native = has_header &&
++            sscanf(header, "TATER_RETRO_LAUNCH %llx %c", &requested_id, &extra) == 1 &&
++            requested_id != 0;
++        char nro_path[ul::loader::NroPathSize + 2] = {};
++        char nro_argv[ul::loader::NroArgvSize + 2] = {};
++        const bool valid_homebrew = homebrew &&
++            ReadRetroRequestLine(file, nro_path, sizeof(nro_path)) &&
++            ReadRetroRequestLine(file, nro_argv, sizeof(nro_argv)) &&
++            !strncmp(nro_path, "sdmc:/", 6) &&
++            strlen(nro_path) >= 4 && !strcmp(nro_path + strlen(nro_path) - 4, ".nro") &&
++            !strncmp(nro_argv, nro_path, strlen(nro_path)) &&
++            ul::fs::ExistsFile(nro_path);
++        fclose(file);
++        remove(RetroLaunchRequest);
++        if(!native && !valid_homebrew) {
++            ReportRetroLaunchError("Invalid HOME launch request.");
++            return;
++        }
++
++        const u64 app_id = static_cast<u64>(requested_id);
++        if(native) {
++            ul::ScopedLock lock(g_CurrentRecordsLock);
++            const auto found = std::find_if(g_CurrentRecords.begin(), g_CurrentRecords.end(),
++                [app_id](const NsExtApplicationRecord &record) { return record.id == app_id; });
++            if(found == g_CurrentRecords.end()) {
++                ReportRetroLaunchError("This Switch game is no longer installed.");
++                return;
++            }
++        }
++
++        const u64 active_id = app::IsActive() ? app::GetId() : 0;
++        if(!active_id) g_RetroHomebrewDonorId = 0;
++        UL_LOG_INFO("Retro HOME request native=%d active=0x%016lX donor=0x%016lX",
++            native, active_id, g_RetroHomebrewDonorId);
++        // A homebrew application runs under its donor game's title ID. Never
++        // resume that process when the user selects the actual installed game.
++        if(native && active_id == app_id && active_id != g_RetroHomebrewDonorId) {
++            ReportRetroLaunchStatus("Resuming your game...");
++            UL_LOG_INFO("Retro HOME resuming already running title 0x%016lX", app_id);
++            const auto close_rc = la::Terminate();
++            if(R_FAILED(close_rc)) {
++                ReportRetroLaunchError("Could not resume the running game.");
++                return;
++            }
++            g_RetroHomeActive = false;
++            g_LastLibraryAppletLaunchedNotMenu = false;
++            if(R_FAILED(app::SetForeground())) {
++                ReportRetroLaunchError("Could not resume the running game.");
++                UL_RC_ASSERT(LaunchMenu(ul::smi::MenuStartMode::MainMenu));
++            }
++            return;
++        }
++
++        if(active_id) {
++            ReportRetroLaunchStatus("Closing the current game...");
++            UL_LOG_INFO("Retro HOME closing suspended title 0x%016lX", active_id);
++            g_RetroAwaitingAppExit = true;
++            g_RetroAppExitTick = armGetSystemTick();
++            const auto close_rc = app::Terminate();
++            if(R_FAILED(close_rc)) {
++                g_RetroAwaitingAppExit = false;
++                ReportRetroLaunchError("Could not close the running game.");
++                return;
++            }
++            UL_LOG_INFO("Retro HOME exit-wait armed after terminate");
++            g_RetroHomebrewDonorId = 0;
++            g_LastHomebrewApplicationLaunchTarget = {};
++        }
++
++        if(native) {
++            g_RetroCloseHomebrewOnHome = false;
++            ReportRetroLaunchStatus("Starting your game...");
++            UL_LOG_INFO("Retro HOME requested launch of 0x%016lX", app_id);
++            g_ActionQueue.push_back({
++                .type = ActionType::LaunchApplication,
++                .launch_application = { .app_id = app_id }
++            });
++        }
++        else {
++            // After replacing a running application, retaining the new
++            // homebrew process prevents the next native HOME applet from
++            // starting. Close that process on HOME as we do for Homebrew Apps.
++            // A ROM launched with no prior application remains resumable.
++            g_RetroCloseHomebrewOnHome = close_homebrew_on_home || active_id != 0;
++            if(active_id && !close_homebrew_on_home)
++                UL_LOG_INFO("Retro HOME will close this ROM on return after an application switch");
++            ReportRetroLaunchStatus("Starting your homebrew...");
++            const auto target = ul::loader::TargetInput::Create(nro_path, nro_argv, true,
++                "Launched from Tater Tube Retro");
++            u64 donor_id = 0;
++            {
++                ul::ScopedLock lock(g_CurrentRecordsLock);
++                if(!g_CurrentRecords.empty()) donor_id = g_CurrentRecords.front().id;
++                // Keep the homebrew process separate from the native game we
++                // just closed. Reusing that game's title slot can leave its
++                // foreground state attached to the next HOME transition.
++                if(active_id)
++                    for(const auto &record : g_CurrentRecords)
++                        if(record.id != active_id) {
++                            donor_id = record.id;
++                            break;
++                        }
++            }
++            if(donor_id) {
++                UL_LOG_INFO("Retro HOME launching homebrew %s over title 0x%016lX after 0x%016lX",
++                    nro_path, donor_id, active_id);
++                g_ActionQueue.push_back({
++                    .type = ActionType::LaunchHomebrewApplication,
++                    .launch_homebrew_application = { .app_id = donor_id, .app_target_input = target }
++                });
++            }
++            else {
++                g_RetroCloseHomebrewOnHome = false;
++                ReportRetroLaunchError("Install a Switch game to launch ROMs and homebrew apps.");
++                return;
++            }
++        }
++        g_RetroGameLaunchPending = true;
++        const auto close_rc = la::Terminate();
++        if(R_FAILED(close_rc)) {
++            g_ActionQueue.pop_back();
++            g_RetroGameLaunchPending = false;
++            g_RetroAwaitingAppExit = false;
++            g_RetroLoaderAppletPending = false;
++            g_RetroCloseHomebrewOnHome = false;
++            ReportRetroLaunchError("Could not close Retro to start the game.");
++        }
++    }
++
+     void UpdateOperationMode() {
+         // Thank you so much libnx for not exposing the actual call to get the mode via IPC :P
+         // We're qlaunch, not using appletMainLoop, thus we have to take care of this manually...
+@@ -691,6 +934,10 @@ namespace {
+                 }
+                 case ul::system::AppletMessage::ApplicationExited: {
+                     UL_LOG_INFO("Got AppletMessage: ApplicationExited");
++                    if(g_RetroAwaitingAppExit) {
++                        UL_LOG_INFO("Retro HOME old application finished exiting");
++                        g_RetroAwaitingAppExit = false;
++                    }
+                     break;
+                 }
+                 case ul::system::AppletMessage::DetectShortPressingHomeButton: {
+@@ -1030,7 +1277,16 @@ namespace {
+             case ActionType::LaunchApplication: {
+                 if(!la::IsActive()) {
+                     UL_LOG_INFO("Launching application 0x%016lX...", action.launch_application.app_id);
+-                    UL_RC_ASSERT(app::Start(action.launch_application.app_id, false, g_SelectedUser));
++                    const auto launch_rc = app::Start(action.launch_application.app_id, false, g_SelectedUser);
++                    if(R_FAILED(launch_rc) && g_RetroGameLaunchPending) {
++                        UL_LOG_WARN("Retro HOME game launch failed: %s", ul::util::FormatResultDisplay(launch_rc).c_str());
++                        ReportRetroLaunchError("Switch could not start the selected game.");
++                    }
++                    else {
++                        UL_RC_ASSERT(launch_rc);
++                        g_RetroHomebrewDonorId = 0;
++                        g_LastHomebrewApplicationLaunchTarget = {};
++                    }
+     
+                     return true;
+                 }
+@@ -1051,7 +1307,13 @@ namespace {
+                     }
+     
+                     // TODO (new): consider not asserting and sending the error result to uMenu instead? same for various other asserts in this code...
+-                    UL_RC_ASSERT(ecs::RegisterLaunchAsApplet(hb_applet_takeover_program_id, 0, "/ulaunch/bin/uLoader/applet", &action.launch_loader.target_input, sizeof(action.launch_loader.target_input)));
++                    const auto launch_rc = ecs::RegisterLaunchAsApplet(hb_applet_takeover_program_id, 0, "/ulaunch/bin/uLoader/applet", &action.launch_loader.target_input, sizeof(action.launch_loader.target_input));
++                    if(R_FAILED(launch_rc) && g_RetroGameLaunchPending) {
++                        g_RetroCloseHomebrewOnHome = false;
++                        ReportRetroLaunchError("Could not start the homebrew loader.");
++                        return true;
++                    }
++                    UL_RC_ASSERT(launch_rc);
+ 
+                     g_LastLibraryAppletLaunchedNotMenu = true;
+                     
+@@ -1074,9 +1336,17 @@ namespace {
+                         action.launch_homebrew_application.app_target_input.is_auto_game_recording = true;
+                     }
+ 
+-                    UL_RC_ASSERT(ecs::RegisterLaunchAsApplication(action.launch_homebrew_application.app_id, "/ulaunch/bin/uLoader/application", &action.launch_homebrew_application.app_target_input, sizeof(action.launch_homebrew_application.app_target_input), g_SelectedUser));
++                    const auto launch_rc = ecs::RegisterLaunchAsApplication(action.launch_homebrew_application.app_id, "/ulaunch/bin/uLoader/application", &action.launch_homebrew_application.app_target_input, sizeof(action.launch_homebrew_application.app_target_input), g_SelectedUser);
++                    if(R_FAILED(launch_rc) && g_RetroGameLaunchPending) {
++                        g_RetroCloseHomebrewOnHome = false;
++                        ReportRetroLaunchError("Could not start the homebrew loader.");
++                        return true;
++                    }
++                    UL_RC_ASSERT(launch_rc);
+ 
+                     // Store target input of the launched application
++                    g_RetroHomebrewDonorId = action.launch_homebrew_application.app_id;
++                    UL_LOG_INFO("Retro HOME recorded homebrew donor 0x%016lX", g_RetroHomebrewDonorId);
+                     g_LastHomebrewApplicationLaunchTarget = action.launch_homebrew_application.app_target_input;
+ 
+                     return true;
+@@ -1191,27 +1461,53 @@ namespace {
+         HandleGeneralChannelMessage();
+         HandleAppletMessage();
+         HandleMenuMessage();
++        HandleRetroLaunchRequest();
+ 
+         auto consumed_action = false;
+         // Try to consume one action per loop
+         if(!g_ActionQueue.empty()) {
+             UL_LOG_INFO("Action queue has %lu actions", g_ActionQueue.size());
+         }
+-        for(u32 i = 0; i < g_ActionQueue.size(); i++) {
+-            auto &action = g_ActionQueue.at(i);
+-            consumed_action |= HandleAction(action);
+-            if(consumed_action) {
+-                // Action consumed, remove it from the queue
+-                g_ActionQueue.erase(g_ActionQueue.begin() + i);
+-                break;
++        if(g_RetroAwaitingAppExit &&
++           armGetSystemTick() - g_RetroAppExitTick > 5 * armGetSystemTickFreq()) {
++            UL_LOG_WARN("Retro HOME timed out waiting for the old application to exit");
++            g_RetroAwaitingAppExit = false;
++            g_RetroGameLaunchPending = false;
++            g_RetroLoaderAppletPending = false;
++            g_RetroCloseHomebrewOnHome = false;
++            if(!g_ActionQueue.empty()) g_ActionQueue.erase(g_ActionQueue.begin());
++            ReportRetroLaunchError("The previous game did not finish closing.");
++            UL_RC_ASSERT(LaunchMenu(ul::smi::MenuStartMode::MainMenu));
++            return;
++        }
++        if(!g_RetroAwaitingAppExit) {
++            for(u32 i = 0; i < g_ActionQueue.size(); i++) {
++                auto &action = g_ActionQueue.at(i);
++                consumed_action |= HandleAction(action);
++                if(consumed_action) {
++                    // Action consumed, remove it from the queue
++                    g_ActionQueue.erase(g_ActionQueue.begin() + i);
++                    break;
++                }
+             }
+         }
+ 
+         auto something_done = consumed_action;
++        if(g_RetroGameLaunchPending && consumed_action) {
++            g_RetroGameLaunchPending = false;
++            g_RetroHomeActive = false;
++            g_LastLibraryAppletLaunchedNotMenu = g_RetroLoaderAppletPending;
++            g_RetroLoaderAppletPending = false;
++        }
+ 
+         // Handle finalized active library applet
+ 
+-        if(!la::IsActive() && g_LastLibraryAppletLaunchedNotMenu) {
++        if(!g_RetroGameLaunchPending && !la::IsActive() && g_LastLibraryAppletLaunchedNotMenu) {
++            if(g_RetroHomeActive) {
++                const u64 elapsed = armGetSystemTick() - g_RetroLaunchTick;
++                if(elapsed >= 10 * armGetSystemTickFreq()) g_RetroQuickExits = 0;
++                else ++g_RetroQuickExits;
++            }
+             // The library applet that we launched and was active just finished, and it's not uMenu --> we either collect output (if needed) or just return to uMenu
+ 
+             UL_LOG_INFO("Active library applet finished, checking if we need to collect any output before launching uMenu...");
+@@ -1257,7 +1553,7 @@ namespace {
+ 
+         const auto prev_applet_active = g_IsLibraryAppletActive;
+         g_IsLibraryAppletActive = la::IsActive();
+-        if(!something_done && !prev_applet_active) {
++        if(!g_RetroGameLaunchPending && !something_done && !prev_applet_active) {
+             // If nothing was done but nothing is active, an application or library applet might have crashed, terminated, failed to launch...
+             if(!app::IsActive() && !la::IsActive()) {
+                 UL_LOG_INFO("No application or library applet is active, checking for application launch failure...");
+@@ -1465,6 +1761,8 @@ namespace {
+     }
+ 
+     void Initialize() {
++        // A stale marker from a previous power session must not hide the cold boot logo.
++        remove(RetroResumeMarker);
+         UL_RC_ASSERT(appletLoadAndApplyIdlePolicySettings());
+         UpdateOperationMode();
+ 
+@@ -1601,6 +1899,24 @@ namespace ams {
+     void Main() {
+         // Initialize everything
+         Initialize();
++        UL_LOG_INFO("Retro HOME backend 2.2.0 active");
++        remove(RetroLaunchRequest);
++        if(FILE *file = fopen(RetroBackendReady, "wb")) fclose(file);
++
++        // Retro's visible HOME starts without uMenu's account picker. Use the
++        // account last used by the console so game launches have a valid user.
++        if(R_SUCCEEDED(accountInitialize(AccountServiceType_System))) {
++            AccountUid uid = {};
++            if(R_SUCCEEDED(accountGetLastOpenedUser(&uid)) && accountUidIsValid(&uid)) {
++                g_SelectedUser = uid;
++            }
++            else {
++                std::vector<AccountUid> accounts;
++                if(R_SUCCEEDED(ul::acc::ListAccounts(accounts)) && !accounts.empty())
++                    g_SelectedUser = accounts.front();
++            }
++            accountExit();
++        }
+ 
+         UL_LOG_INFO("Hello World from uSystem! Launching uMenu...");
+ 

@@ -28,6 +28,25 @@ typedef struct {
 static uint32_t canvas[UI_HEIGHT][UI_WIDTH];
 static Picture cover, artwork[UI_ART_COUNT], pick_scene[2];
 
+#ifdef TATER_SWITCH_UI
+static struct {
+    int network, wifi_bars, battery_percent, controller_level;
+    bool charging;
+} switch_status = {0, -1, -1, -1, false};
+
+void ui_set_switch_status(int network, int wifi_bars, int battery_percent,
+                          bool charging, int controller_level)
+{
+    switch_status.network = network;
+    switch_status.wifi_bars = wifi_bars < 0 ? -1 : wifi_bars > 3 ? 3 : wifi_bars;
+    switch_status.battery_percent = battery_percent < 0 ? -1 :
+                                    battery_percent > 100 ? 100 : battery_percent;
+    switch_status.controller_level = controller_level < 0 ? -1 :
+                                     controller_level > 4 ? 4 : controller_level;
+    switch_status.charging = charging;
+}
+#endif
+
 void ui_set_color(unsigned index)
 {
     if (index < sizeof(retro_accent_rgb) / sizeof(retro_accent_rgb[0]))
@@ -296,6 +315,51 @@ static void wrap(int x, int y, int width, int lines, unsigned color, const char 
     }
 }
 
+const void *ui_launch(const char *title, const char *detail, const char *kind, unsigned pulse)
+{
+    if (!title || !*title) title = "Starting game";
+    if (!detail || !*detail) detail = "Preparing your game...";
+    if (!kind || !*kind) kind = "GAME";
+    fill(0, 0, UI_WIDTH, UI_HEIGHT, BG);
+    fill(72, 72, 5, 30, ACCENT);
+    label(&font_24, 92, 76, 620, INK, "TATER TUBE RETRO", true, false);
+
+    fill(72, 145, 1136, 486, RULE);
+    fill(74, 147, 1132, 482, PANEL);
+    fill(74, 147, 1132, 5, ACCENT);
+
+    label(&font_24, 112, 205, 620, ACCENT, kind, true, false);
+    const char *end = title, *word = NULL;
+    int columns = (620 - 3) / font_38.step;
+    for (int index = 0; *end && index < columns; ++index) {
+        if (*end == ' ') word = end;
+        glyph(&end, false);
+    }
+    if (*end && word && word > title) end = word;
+    char line[160];
+    size_t bytes = (size_t)(end - title);
+    if (bytes >= sizeof(line)) bytes = sizeof(line) - 1;
+    memcpy(line, title, bytes);
+    line[bytes] = 0;
+    label(&font_38, 112, 267, 620, INK, line, true, false);
+    while (*end == ' ') ++end;
+    if (*end) label(&font_38, 112, 323, 620, INK, end, true, false);
+
+    label(&font_24, 112, 467, 620, GRAY, detail, false, false);
+    fill(112, 525, 580, 8, RULE);
+    fill(112 + (int)((pulse / 5) % 5) * 116, 525, 100, 8, ACCENT);
+
+    fill(800, 178, 354, 414, BG);
+    fill(802, 180, 350, 410, RULE);
+    fill(804, 182, 346, 406, BG);
+    if (cover.rgba) picture_fit(&cover, 812, 190, 330, 390);
+    else {
+        fill(886, 362, 180, 5, ACCENT);
+        label(&font_24, 870, 391, 280, GRAY, "READY TO PLAY", true, false);
+    }
+    return canvas;
+}
+
 static void icon(const unsigned *bits, int x, int y, int size, unsigned color)
 {
     for (int row = 0; row < size; ++row)
@@ -373,8 +437,94 @@ static int hint(int x, const char *button, const char *text, bool primary, bool 
     return x + width + 22;
 }
 
+#ifdef TATER_SWITCH_UI
+static void status_battery(int x, int y, int percent, bool charging)
+{
+    fill(x, y, 29, 18, GRAY);
+    fill(x + 2, y + 2, 25, 14, BG);
+    fill(x + 29, y + 5, 3, 8, GRAY);
+    if (percent > 0)
+        fill(x + 4, y + 4, 21 * percent / 100, 10,
+             percent <= 20 ? ACCENT : INK);
+    if (charging) {
+        fill(x + 13, y + 4, 3, 10, ACCENT);
+        fill(x + 9, y + 8, 11, 3, ACCENT);
+    }
+}
+
+static void status_network(int x, int y)
+{
+    if (switch_status.network == 2) {
+        fill(x + 4, y + 3, 24, 17, INK);
+        fill(x + 6, y + 5, 20, 13, BG);
+        fill(x + 13, y + 20, 6, 5, INK);
+        fill(x + 9, y + 25, 14, 2, INK);
+        return;
+    }
+    const int bars = switch_status.network == 1 ? switch_status.wifi_bars : -1;
+    const unsigned color = bars < 0 ? GRAY : INK;
+    fill(x + 13, y + 23, 6, 5, color);
+    for (int band = 1; band <= (bars < 0 ? 3 : bars); ++band) {
+        const int radius = 4 * band + 3;
+        for (int dy = -radius; dy <= 0; ++dy)
+            for (int dx = -radius; dx <= radius; ++dx) {
+                const int distance = dx * dx + dy * dy;
+                if (distance <= radius * radius &&
+                    distance >= (radius - 2) * (radius - 2))
+                    canvas[y + 21 + dy][x + 16 + dx] = pixel(color);
+            }
+    }
+    if (bars < 0)
+        for (int step = 0; step < 24; ++step)
+            fill(x + 4 + step, y + 3 + step, 2, 2, ACCENT);
+}
+
+static int status_console_width(void)
+{
+    if (switch_status.battery_percent < 0) return 0;
+    char percent[16];
+    snprintf(percent, sizeof(percent), "%d%%", switch_status.battery_percent);
+    return 37 + (int)strlen(percent) * font_24.step;
+}
+
+static int status_icons(int clock_left, int clock_right)
+{
+    int x = clock_left - 18;
+    x -= 32;
+    status_network(x, 29);
+    if (switch_status.controller_level >= 0) {
+        x -= 18;
+        x -= 62;
+        icon(icon_games, x, 29, 25, GRAY);
+        status_battery(x + 30, 35, switch_status.controller_level * 25, false);
+    }
+    if (switch_status.battery_percent >= 0) {
+        char percent[16];
+        snprintf(percent, sizeof(percent), "%d%%", switch_status.battery_percent);
+        const int battery_x = clock_right + 18;
+        status_battery(battery_x, 34, switch_status.battery_percent,
+                       switch_status.charging);
+        label(&font_24, battery_x + 37, 30, status_console_width() - 34,
+              INK, percent, false, false);
+    }
+    return x;
+}
+#endif
+
 static void header(const char *heading, const char *clock, bool update_available)
 {
+    const int clock_width = clock && *clock ? (int)strlen(clock) * font_24.step : 0;
+#ifdef TATER_SWITCH_UI
+    const int clock_right = RIGHT - (status_console_width() ?
+                                    status_console_width() + 18 : 0);
+#else
+    const int clock_right = RIGHT;
+#endif
+    const int clock_x = clock_right - clock_width;
+    int status_left = clock_x;
+#ifdef TATER_SWITCH_UI
+    status_left = status_icons(clock_x, clock_right);
+#endif
     if (!heading) {
         icon(icon_tape, LEFT, 17, 62, ACCENT);
         label(&font_36, 113, 24, 222, INK, "Tater Tube", true, true);
@@ -387,14 +537,18 @@ static void header(const char *heading, const char *clock, bool update_available
         label(&font_24, 365, 31, 84, BG, "Retro", true, true);
     } else {
         icon(icon_back, LEFT, 21, 52, ACCENT);
-        label(&font_38, 96, 23, update_available ? 805 : 945, INK, heading, true, false);
+        int heading_width = update_available ? 805 : 945;
+#ifdef TATER_SWITCH_UI
+        if (heading_width > status_left - 114)
+            heading_width = status_left - 114;
+#endif
+        label(&font_38, 96, 23, heading_width, INK, heading, true, false);
     }
     if (clock && *clock) {
-        int width = (int)strlen(clock) * font_24.step;
-        label(&font_24, RIGHT - width, 30, width + 3, INK, clock, true, false);
+        label(&font_24, clock_x, 30, clock_width + 3, INK, clock, true, false);
         if (update_available) {
             int badge_width = 112;
-            int badge_x = RIGHT - width - badge_width - 20;
+            int badge_x = status_left - badge_width - 20;
             fill(badge_x, 28, badge_width, 30, ACCENT);
             label(&font_24, badge_x + 7, 31, badge_width - 14, BG, "UPDATE", true, false);
         }
@@ -444,7 +598,12 @@ static void pick_card(const UiView *view, bool play, int index, int x)
         icon(play ? icon_games : icon_tube, x + (width - 112) / 2, y + 58, 112, ACCENT);
     label(&font_36, x + 16, y + 242, width - 32, active ? ACCENT : INK,
           row->title, true, false);
-    const char *kind = play ? row->action == ROM ? "ROM" : "XBOX 360 GAME" :
+    const char *kind = play ? row->action == ROM ? "ROM" :
+#ifdef TATER_SWITCH_UI
+                       "SWITCH GAME" :
+#else
+                       "XBOX 360 GAME" :
+#endif
                        row->action == MOVIE ? "MOVIE" : "WATCH";
     char footer[64];
     snprintf(footer, sizeof(footer), "%s %d/%d  %s", play ? "PLAY" : "WATCH",
@@ -484,10 +643,15 @@ static void picks(const UiView *view)
 static void list(const UiView *view)
 {
     int step = view->library ? 57 : 74;
+#ifdef TATER_SWITCH_UI
+    int visible = view->library ? UI_ROWS : SWITCH_UI_SECTION_ROWS;
+#else
+    int visible = UI_ROWS;
+#endif
     bool split = view->section_panel || (view->library && cover.rgba);
     int edge = split ? LEFT + LIST_WIDTH : RIGHT;
     int width = edge - LEFT;
-    for (int i = view->scroll; i < view->count && i < view->scroll + UI_ROWS; ++i) {
+    for (int i = view->scroll; i < view->count && i < view->scroll + visible; ++i) {
         const Row *row = &view->list[i];
         bool active = i == view->selected;
         unsigned ink = active ? BG : INK;
@@ -524,14 +688,14 @@ static void list(const UiView *view)
         label(&font_24, LEFT + 18, TOP + 34, width - 36, GRAY,
               view->shortcut ? "Nothing here yet. Press X to refresh." : "Nothing here yet.",
               false, false);
-    } else if (view->count > UI_ROWS) {
-        int length = UI_ROWS * step;
-        int thumb = length * UI_ROWS / view->count;
+    } else if (view->count > visible) {
+        int length = visible * step;
+        int thumb = length * visible / view->count;
         if (thumb < 14)
             thumb = 14;
         int scrollbar = split ? PANEL_X - 13 : RIGHT + 8;
         fill(scrollbar, TOP, 4, length, RULE);
-        fill(scrollbar, TOP + (length - thumb) * view->scroll / (view->count - UI_ROWS),
+        fill(scrollbar, TOP + (length - thumb) * view->scroll / (view->count - visible),
              4, thumb, ACCENT);
     }
     if (split)
@@ -610,7 +774,11 @@ const void *ui_draw(const UiView *view, const UiProgress *work, const char *cloc
         int x = hint(LEFT, "A", view->action, true, false);
         if (view->library && view->count > UI_ROWS) {
             x = hint(x, "Left/Right", "Page", false, false);
+#ifdef TATER_SWITCH_UI
+            x = hint(x, "ZL/ZR", "Fast Page", false, false);
+#else
             x = hint(x, "LT/RT", "Fast Page", false, false);
+#endif
         }
         x = hint(x, "X", view->shortcut, false, false);
         x = hint(x, "Y", view->extra, false, false);

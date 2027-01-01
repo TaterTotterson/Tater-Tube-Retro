@@ -1,10 +1,24 @@
 // Run from a temporary copy of the package. Never use real pairing data.
 #include <assert.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include "../main.c"
 #include "../media.c"
 #include <SDL_image.h>
 #include <SDL_ttf.h>
+
+static int offline_events_received;
+static bool receive_offline_event(const char *body)
+{
+    if (strcmp(body, "{\"positionMs\":12000}")) return false;
+    ++offline_events_received;
+    return true;
+}
+static bool reject_offline_event(const char *body)
+{
+    (void)body;
+    return false;
+}
 
 const char *launch_pc(void)
 {
@@ -24,20 +38,24 @@ void write_app_checkpoint(const char *filename, const char *stage)
     (void)filename;
     (void)stage;
 }
-const char *launch_rom(const Game *g, const char *system)
+const char *launch_rom(const Game *g, const char *system, const char *id)
 {
+    (void)id;
     (void)g;
     (void)system;
     return "launch";
 }
-const char *launch_cached_xbox(const char *path)
+const char *launch_cached_xbox(const char *path, const char *id, const char *title)
 {
+    (void)id;
+    (void)title;
     (void)path;
     return NULL;
 }
 
-const char *launch_shortcut(const char *path)
+const char *launch_shortcut(const char *path, const char *title)
 {
+    (void)title;
     (void)path;
     return "launch";
 }
@@ -478,8 +496,8 @@ static void check_file_browser(void)
     home();
     button(SDL_CONTROLLER_BUTTON_B);
     assert(page->action == SETTINGS);
-    assert(rows[1].action == FILE_BROWSER);
-    page->selected = 1;
+    assert(rows[3].action == FILE_BROWSER);
+    page->selected = 3;
     button(SDL_CONTROLLER_BUTTON_A);
     assert(page->action == FILE_BROWSER && !strcmp(rows[0].link, "/E"));
     button(SDL_CONTROLLER_BUTTON_A);
@@ -703,6 +721,36 @@ int main(int argc, char **argv)
     assert(count == 1 && !strcmp(rows[0].title, "Nintendo 64") && !strcmp(rows[0].detail, "1 game"));
     capture("games.png");
     open_page(SETTINGS, "Settings", "", "");
+    assert(count >= 4 && rows[0].action == PAIR && rows[1].action == OFFLINE_LIBRARY &&
+           rows[2].action == OFFLINE_SYNC && rows[3].action == FILE_BROWSER);
+    assert(rows[count - 1].action == LIVE_GAME_REPORTING);
+    assert(!strcmp(rows[count - 1].detail, "XBDM needed"));
+    open_page(LIVE_GAME_REPORTING, "Live Game Reporting", "", "");
+    assert(count == 1 && rows[0].action == INFO);
+    button(SDL_CONTROLLER_BUTTON_A);
+    assert(page->action == LIVE_GAME_REPORTING);
+    assert(!xbox_presence_installed() && xbox_presence_set(true));
+    assert(!mkdir("E", 0700));
+    FILE *xbdm = fopen("E/xbdm.dll", "wb");
+    assert(xbdm && !fclose(xbdm));
+    load_page();
+    assert(count == 1 && rows[0].action == LIVE_REPORT_TOGGLE);
+    assert(!xbox_presence_set(true) && xbox_presence_installed());
+    assert(exists("E/DEVKIT/dxt/tater-presence.dxt"));
+    char presence_token[sizeof(prefs.token)];
+    COPY(presence_token, prefs.token);
+    prefs.token[0] = 0;
+    assert(!xbox_presence_set(false) && !xbox_presence_installed());
+    COPY(prefs.token, presence_token);
+    assert(exists("E/xbdm.dll"));
+    FILE *foreign = fopen("E/DEVKIT/dxt/tater-presence.dxt", "wb");
+    assert(foreign && fputs("Other plugin", foreign) >= 0 && !fclose(foreign));
+    assert(xbox_presence_set(true));
+    assert(!xbox_presence_set(false) && exists("E/DEVKIT/dxt/tater-presence.dxt"));
+    assert(!remove("E/DEVKIT/dxt/tater-presence.dxt"));
+    assert(!remove("E/xbdm.dll"));
+    assert(!rmdir("E/DEVKIT/dxt") && !rmdir("E/DEVKIT") && !rmdir("E"));
+    back();
     for (int i = 0; i < count; ++i) {
         assert(strcmp(rows[i].title, "SNES Emulator"));
         assert(strcmp(rows[i].title, "Return to dashboard"));
@@ -980,6 +1028,48 @@ int main(int argc, char **argv)
     assert(!SDL_QueueAudio(audio, queued, sizeof(queued)));
     assert(wait_audio_queue(0));
     assert(!playback_audio && !SDL_GetQueuedAudioSize(audio) && !*message);
+    static OfflineList offline_test;
+    assert(!mkdir("offline", 0777));
+    FILE *offline_video = fopen("offline/0123456789abcdef.avi", "wb");
+    assert(offline_video && fputc('x', offline_video) != EOF && !fclose(offline_video));
+    FILE *installed_game = fopen("installed-game.xbe", "wb");
+    assert(installed_game && fputc('g', installed_game) != EOF && !fclose(installed_game));
+    offline_test.count = 2;
+    offline_test.items[0].type = 'M';
+    strcpy(offline_test.items[0].id, "0123456789abcdef");
+    offline_test.items[0].complete = true;
+    offline_test.items[0].bytes = 1;
+    offline_test.items[1].type = 'G';
+    memset(offline_test.items[1].id, 'a', 64);
+    offline_test.items[1].id[64] = 0;
+    strcpy(offline_test.items[1].metadata, "installed-game.xbe");
+    offline_test.items[1].complete = true;
+    assert(offline_save("offline-selections.bin", &offline_test));
+    assert(offline_clear("offline-selections.bin", "offline", &offline_test));
+    assert(offline_test.count == 1 && !offline_chosen(&offline_test.items[0]));
+    assert(access("offline/0123456789abcdef.avi", F_OK) && !access("installed-game.xbe", F_OK));
+    assert(offline_load("offline-selections.bin", &offline_test) && offline_test.count == 1);
+    Row offline_row = {.action = XBOX_INSTALL, .title = "Installed game", .link = offline_test.items[0].id};
+    assert(!offline_selected(&offline_test, &offline_row));
+    assert(offline_toggle("offline-selections.bin", &offline_test, &offline_row));
+    assert(offline_selected(&offline_test, &offline_row));
+    OfflineItem episode = {.type = 'M'};
+    strcpy(episode.metadata, "{\"path\":\"Shows/Example/Season 2/Episode 3.mp4\",\"mediaType\":\"episode\",");
+    char folder[64];
+    assert(offline_media_kind(&episode, "episode"));
+    assert(offline_media_folder(&episode, 0, folder, sizeof(folder)) && !strcmp(folder, "Season 2"));
+    assert(offline_media_folder(&episode, 1, folder, sizeof(folder)) && !strcmp(folder, "Example"));
+    assert(offline_event_append("offline-events.bin", "{\"positionMs\":12000}"));
+    assert(offline_event_flush("offline-events.bin", reject_offline_event, 4) == 0);
+    assert(offline_event_flush("offline-events.bin", receive_offline_event, 4) == 1);
+    assert(offline_events_received == 1);
+    assert(offline_event_flush("offline-events.bin", receive_offline_event, 4) == 0);
+    char first_path[96], other_path[96];
+    assert(offline_event_path("offline-events", "10.0.0.2:4229", "player-a",
+                              first_path, sizeof(first_path)));
+    assert(offline_event_path("offline-events", "10.0.0.2:4229", "player-b",
+                              other_path, sizeof(other_path)));
+    assert(strcmp(first_path, other_path));
     prepare_launch();
     SDL_Quit();
     puts("Xbox navigation, pairing, catalog, transfer and settings passed");

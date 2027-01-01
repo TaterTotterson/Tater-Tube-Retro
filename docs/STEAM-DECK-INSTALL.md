@@ -51,3 +51,13 @@ The installer replaces `~/.local/share/tater-tube/app`. Settings, pairings,
 saves and cache stay in `~/.local/share/240-MP` by default. Existing saves
 stay local until you choose to transfer them. Future updates come directly
 from Retro through **Check For Updates**.
+
+## Take movies and games offline
+
+After pairing, open **Settings → Sync Offline** to choose movies, episodes,
+and games, then press **Y** to download or install them. **Offline Library**
+shows only content stored on the Deck or PC, so it still works when the server
+is unavailable. Retro sends watch and play history after you reconnect. Press
+**X** on the main Sync Offline screen to clear downloaded videos and selections
+after confirmation; installed games and saves remain. See
+[Offline Library and storage](../README.md#games-and-storage) for details.

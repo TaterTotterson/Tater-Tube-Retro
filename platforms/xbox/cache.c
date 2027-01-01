@@ -1,5 +1,6 @@
 #include <SDL.h>
 #include "storage.h"
+#include "offline.h"
 #include <string.h>
 #include <stdlib.h>
 
@@ -48,6 +49,25 @@ static void drop(int i)
     memmove(entries + i, entries + i + 1, (used - i) * sizeof(*entries));
 }
 
+static bool pinned(const CacheEntry *entry)
+{
+    static OfflineList selected;
+    if (!offline_load(APP_FILE("offline-selections.bin"), &selected)) return false;
+    char path[100];
+    filename(path, entry);
+    for (unsigned i = 0; i < selected.count; ++i) {
+        const OfflineItem *item = &selected.items[i];
+        if (item->type != 'R' || !offline_chosen(item)) continue;
+        if (!item->complete && !strcmp(item->metadata, entry->file)) return true;
+        if (!item->complete) continue;
+        char saved[PATH_SIZE + 4];
+        snprintf(saved, sizeof(saved), APP_FILE("%s"), item->metadata);
+        slash(saved);
+        if (!SDL_strcasecmp(path, saved)) return true;
+    }
+    return false;
+}
+
 bool cached(const Download *rom, Game *g)
 {
     used = 0;
@@ -86,11 +106,15 @@ bool cached(const Download *rom, Game *g)
         break;
     }
     while (used && (used >= SLOTS || bytes + rom->size > BUDGET)) {
+        int oldest = -1;
+        for (int i = 0; i < used; ++i)
+            if (!pinned(&entries[i])) { oldest = i; break; }
+        if (oldest < 0) break;
         char path[100];
-        filename(path, entries);
+        filename(path, &entries[oldest]);
         remove(path);
-        bytes -= entries[0].size;
-        drop(0);
+        bytes -= entries[oldest].size;
+        drop(oldest);
     }
     return false;
 }

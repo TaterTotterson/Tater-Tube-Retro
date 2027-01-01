@@ -83,6 +83,10 @@ FocusScope {
         var server = featureValues["com.240mp.usenet"] || {}
         items.push({ type: "action", action: "server", label: "Tater Tube Server",
                      value: server.tater_server_url && server.tater_server_token ? "PAIRED" : "SET UP" })
+        items.push({ type: "action", action: "offline_library", label: "Offline Library",
+                     value: "READY TO PLAY" })
+        items.push({ type: "action", action: "offline_sync", label: "Sync Offline",
+                     value: "CHOOSE MOVIES, EPISODES & GAMES" })
         items.push({ type: "settings_category", label: "Appearance", sectionKey: "appearance" })
         items.push({ type: "settings_category", label: "Menu Sounds", sectionKey: "menu_sounds" })
         items.push({ type: "settings_category", label: "Features", sectionKey: "features" })
@@ -912,6 +916,8 @@ FocusScope {
                 settingsRoot.openSettingsSection(row.sectionKey, currentIndex)
             } else if (row && row.action === "server") {
                 settingsRoot.navigateTo("views/ModuleSettings.qml", {serverSettings:true}, {currentIndex:currentIndex})
+            } else if (row && (row.action === "offline_sync" || row.action === "offline_library")) {
+                settingsRoot.navigateTo("views/OfflineSync.qml", {mode: row.action === "offline_library" ? "library" : "choose"}, {currentIndex:currentIndex})
             } else if (row && row.type === "submenu") {
                 settingsRoot.rememberSettingsIndex(currentIndex)
                 settingsRoot.navigateTo("views/ModuleSettings.qml", { moduleId: row.moduleId }, {

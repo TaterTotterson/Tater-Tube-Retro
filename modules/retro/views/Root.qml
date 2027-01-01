@@ -55,6 +55,18 @@ FocusScope {
         return "Use the left stick for D-pad games and keep analog movement when the emulator requests it."
     }
     property string cover: ""
+    property string launchTitle: ""
+    property string launchKind: "GAME"
+    property string launchArtwork: ""
+    property string launchArtKey: ""
+    readonly property bool showingGameLaunch: mode === "loading" && gameSessionActive
+    readonly property string launchStatus: {
+        if (portSetupPhase) return portSetupPhase
+        if (downloadingRom) return downloadTotal > 0
+            ? "Downloading game... " + Math.floor(Math.min(100, downloadReceived * 100 / downloadTotal)) + "%"
+            : "Downloading game..."
+        return "Preparing your game..."
+    }
     onFocusedGameChanged: {
         cover = ""
         if (focusedGame.art && !gameList.moving) coverTimer.restart()
@@ -280,6 +292,15 @@ FocusScope {
         currentGameIndex = index
         messageReturnMode = "games"
         var title = row.title || "GAME"
+        launchTitle = title
+        launchKind = row.portId ? "GAME PORT" : (row.systemName || selectedSystemTitle || "GAME")
+        launchArtwork = cover
+        launchArtKey = row.art || ""
+        if (launchArtKey && !launchArtwork) retroBackend.game_art(launchArtKey)
+        portSetupPhase = ""
+        downloadingRom = false
+        downloadReceived = 0
+        downloadTotal = 0
         statusText = "LOADING " + title
         gameSessionActive = true
         scanningLibrary = false
@@ -455,6 +476,8 @@ FocusScope {
         target: retroBackend
 
         function onArtworkReady(art, url) {
+            if (retroRoot.showingGameLaunch && art === launchArtKey && !launchArtwork)
+                launchArtwork = url
             if (focusedGame.art === art && !cover && !coverTimer.running && !gameList.moving) cover = url
         }
         function onServerMessage(message) { serverNotice = message }
@@ -533,6 +556,7 @@ FocusScope {
             loadingFrame = 0
             portSetupPhase = ""
             downloadTitle = title || "GAME"
+            if (title) launchTitle = title
             downloadReceived = 0
             downloadTotal = 0
             downloadSpeed = 0
@@ -605,7 +629,7 @@ FocusScope {
     }
 
     AppBar {
-        visible: !chrome.visible && mode !== "controls"
+        visible: !chrome.visible && mode !== "controls" && !showingGameLaunch
         iconSource: moduleIcon
         iconHeight: root.sh * 0.075
         title: moduleName
@@ -638,7 +662,7 @@ FocusScope {
 
     RetroFrame {
         id: chrome
-        visible: mode === "systems" || mode === "games" || mode === "loading"
+        visible: mode === "systems" || mode === "games" || (mode === "loading" && !showingGameLaunch)
         title: moduleName
         subtitle: mode === "systems" ? "Tater Tube Server"
                   : showingLibrary && scanningLibrary ? "Systems" : selectedSystemTitle
@@ -792,11 +816,28 @@ FocusScope {
     }
 
     Loader {
-        active: mode === "loading"
+        active: mode === "loading" && !showingGameLaunch
         anchors.centerIn: parent
         width: Math.round(Math.min(chrome.span * .92, chrome.unit * 108.5))
         height: Math.round(chrome.unit * 63)
         sourceComponent: preparingPort ? downloadPanel : libraryPanel
+    }
+
+    GameLaunchScreen {
+        anchors.fill: parent
+        visible: showingGameLaunch
+        gameTitle: retroRoot.launchTitle
+        gameKind: retroRoot.launchKind
+        statusText: retroRoot.launchStatus
+        artwork: retroRoot.launchArtwork
+        received: retroRoot.downloadReceived
+        total: retroRoot.downloadTotal
+        frame: root.menuAnimationsActive === false ? 8 : retroRoot.loadingFrame
+        primaryColor: root.primaryColor
+        secondaryColor: root.secondaryColor
+        accentColor: root.accentColor
+        surfaceColor: root.surfaceColor
+        fontFamily: root.globalFont
     }
 
     Component {

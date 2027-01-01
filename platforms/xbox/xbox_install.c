@@ -1,5 +1,6 @@
 #include "xbox_install.h"
 #include "storage.h"
+#include "offline.h"
 
 #include <SDL.h>
 #include <stdlib.h>
@@ -503,6 +504,66 @@ static uint64_t reclaimable_install(const CachedInstall *entry, uint64_t cluster
     return measure_tree(path, cluster, &bytes) ? bytes : 0;
 }
 
+static bool pinned_offline_game(const char *id)
+{
+    static OfflineList selected;
+    if (!offline_load(APP_FILE("offline-selections.bin"), &selected)) return false;
+    for (unsigned i = 0; i < selected.count; ++i)
+        if (offline_chosen(&selected.items[i]) && selected.items[i].type == 'G' &&
+            !strcmp(selected.items[i].id, id)) return true;
+    return false;
+}
+
+bool xbox_make_offline_space(uint64_t bytes)
+{
+    DWORD sectors, sector_bytes, free_clusters, total_clusters;
+    if (!GetDiskFreeSpaceA("D:\\", &sectors, &sector_bytes, &free_clusters, &total_clusters))
+        return false;
+    uint64_t cluster = (uint64_t)sectors * sector_bytes;
+    uint64_t available = (uint64_t)free_clusters * cluster;
+    uint64_t required = bytes + 32u * 1024u * 1024u;
+    if (available >= required) return true;
+    char drive = 0;
+    for (char candidate = 'E'; candidate <= 'G'; ++candidate) {
+        uint64_t candidate_cluster;
+        uint64_t free_bytes = disk_space(candidate, &candidate_cluster);
+        if (candidate_cluster == cluster && free_bytes == available) {
+            drive = candidate;
+            break;
+        }
+    }
+    if (!drive) return false;
+    CachedInstall *entries = NULL;
+    unsigned count = 0;
+    if (!list_cache(&entries, &count)) return false;
+    XboxInstallCandidate *candidates = count ? malloc(count * sizeof(*candidates)) : NULL;
+    if (count && !candidates) { free(entries); return false; }
+    unsigned eligible = 0;
+    uint64_t reclaimable = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const CachedInstall *entry = &entries[i];
+        if (entry->drive != drive || pinned_offline_game(entry->record.game.id)) continue;
+        uint64_t size = reclaimable_install(entry, cluster);
+        if (!size) continue;
+        candidates[eligible++] = (XboxInstallCandidate){drive, size,
+            entry->record.ready ? entry->record.last_played : entry->created, i,
+            !entry->record.ready};
+        reclaimable += size;
+    }
+    if (available + reclaimable < required) {
+        free(candidates); free(entries); return false;
+    }
+    qsort(candidates, eligible, sizeof(*candidates), last_played_first);
+    bool ok = true;
+    for (unsigned i = 0; available < required && i < eligible; ++i) {
+        if (!evict(&entries[candidates[i].index])) { ok = false; break; }
+        available = disk_space(drive, &cluster);
+    }
+    free(candidates);
+    free(entries);
+    return ok && available >= required;
+}
+
 static void game_path(char path[256], const char *folder, const InstallEntry *entry)
 {
     snprintf(path, 256, "%s\\game\\%s", folder, entry->path);
@@ -795,6 +856,7 @@ static const char *find_install_drive(const XboxGame *game, const Manifest *mani
                     available[disk] += reclaimable_install(item, cluster[disk]);
                 continue;
             }
+            if (pinned_offline_game(item->record.game.id)) continue;
             uint64_t bytes = reclaimable_install(item, cluster[disk]);
             if (bytes)
                 candidates[eligible++] = (XboxInstallCandidate){item->drive, bytes,
@@ -900,6 +962,7 @@ const char *install_xbox_game(const XboxGame *game, const char *title, Response 
 }
 #else
 void scan_xbox_cache(void) {}
+bool xbox_make_offline_space(uint64_t bytes) { (void)bytes; return true; }
 
 bool xbox_cached_game(const XboxGame *game, char path[256])
 {

@@ -2,6 +2,9 @@
 #include "god_storage.h"
 #include "paused_cache.h"
 #include "catalog.h"
+#ifndef HOST
+#include "offline.h"
+#endif
 
 #include <bearssl_hash.h>
 #include <dirent.h>
@@ -656,6 +659,16 @@ static const char *collect_candidates(const GodDrive *drive, const Key *current,
             Paths paths;
             Record record;
             make_paths(&paths, drive, &key);
+#ifndef HOST
+            static OfflineList selected;
+            if (offline_load("game:/offline-selections.bin", &selected)) {
+                bool pinned = false;
+                for (unsigned i = 0; i < selected.count; ++i)
+                    if (offline_chosen(&selected.items[i]) && selected.items[i].complete &&
+                        !strcmp(selected.items[i].metadata, paths.header)) { pinned = true; break; }
+                if (pinned) continue;
+            }
+#endif
             if (!record_read(&paths, &key, &record) || record.phase == DOWNLOADING)
                 continue;
             uint64_t bytes = reclaimable(&paths, &record, block);
@@ -678,6 +691,44 @@ static const char *collect_candidates(const GodDrive *drive, const Key *current,
     }
     closedir(titles);
     return NULL;
+}
+
+bool god_make_offline_space(uint64_t bytes)
+{
+    struct statvfs app_disk, disk;
+    const uint64_t reserve = 64ull * 1024 * 1024;
+    if (statvfs("game:/", &app_disk) || !app_disk.f_frsize || bytes > UINT64_MAX - reserve)
+        return false;
+    uint64_t available = (uint64_t)app_disk.f_bavail * app_disk.f_frsize;
+    if (available >= bytes + reserve) return true;
+    const GodDrive *drive = NULL;
+    for (unsigned i = 0; i < GOD_DRIVE_COUNT; ++i)
+        if (drive_space(&god_drives[i], &disk) && disk.f_frsize == app_disk.f_frsize &&
+            disk.f_blocks == app_disk.f_blocks && disk.f_bfree == app_disk.f_bfree) {
+            drive = &god_drives[i]; break;
+        }
+    if (!drive) return false;
+    Candidate *candidates = NULL;
+    size_t count = 0;
+    const Key none = {0};
+    if (collect_candidates(drive, &none, disk.f_frsize, &candidates, &count)) {
+        free(candidates); return false;
+    }
+    qsort(candidates, count, sizeof(*candidates), least_recent);
+    uint64_t possible = available;
+    for (size_t i = 0; i < count; ++i)
+        possible = UINT64_MAX - possible < candidates[i].bytes ? UINT64_MAX : possible + candidates[i].bytes;
+    if (possible < bytes + reserve) { free(candidates); return false; }
+    for (size_t i = 0; i < count && available < bytes + reserve; ++i) {
+        Paths paths;
+        Record record;
+        make_paths(&paths, drive, &candidates[i].key);
+        if (!record_read(&paths, &candidates[i].key, &record) || !evict(&paths, &record) ||
+            statvfs("game:/", &app_disk)) { free(candidates); return false; }
+        available = (uint64_t)app_disk.f_bavail * app_disk.f_frsize;
+    }
+    free(candidates);
+    return available >= bytes + reserve;
 }
 
 bool god_paused_collect(const GodDrive *drive, const char *exclude, uint64_t block,

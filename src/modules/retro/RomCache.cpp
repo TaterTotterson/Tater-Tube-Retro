@@ -1,9 +1,11 @@
 #include "RomCache.h"
+#include "GameServer.h"
 
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
@@ -12,6 +14,7 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QStorageInfo>
+#include <QTemporaryFile>
 #include <algorithm>
 
 namespace {
@@ -174,6 +177,31 @@ bool RomCache::makeRoom(qint64 incoming, const QStringList &protectedFiles, QStr
     qint64 used = 0;
     QSet<QString> pinned;
     for (const QString &path : protectedFiles) pinned.insert(QDir::cleanPath(QFileInfo(path).absoluteFilePath()));
+    // Keep every file belonging to a selected server game, including companion
+    // files for multi-file ROM sets. The chooser clears this protection when an
+    // item is unselected; downloaded games themselves remain in the cache.
+    QSet<QString> selectedGameDirs;
+    QFile offlineSelections(m_root + "/offline/selections.json");
+    if (offlineSelections.open(QIODevice::ReadOnly) && offlineSelections.size() <= 4 * 1024 * 1024) {
+        const QJsonArray selected = QJsonDocument::fromJson(offlineSelections.readAll())
+                                        .object().value("items").toArray();
+        const QString serverRoot = QDir::cleanPath(m_root + "/rom-cache/files/server") + '/';
+        const QByteArray serverBase = GameServer(m_root).base.toUtf8();
+        for (const QJsonValue &value : selected) {
+            if (value.toObject().value("retained").toBool()) continue;
+            const QJsonObject item = value.toObject();
+            const QString path = item.value("localPath").toString();
+            const QString clean = QDir::cleanPath(path);
+            if (clean.startsWith(serverRoot)) selectedGameDirs.insert(QFileInfo(clean).absolutePath());
+            const QJsonArray gameFiles = item.value("files").toArray();
+            if (!serverBase.isEmpty() && !gameFiles.isEmpty()) {
+                const QByteArray fingerprint = QCryptographicHash::hash(serverBase +
+                    QJsonDocument(gameFiles).toJson(QJsonDocument::Compact),
+                    QCryptographicHash::Sha256).toHex();
+                selectedGameDirs.insert(serverRoot + QString::fromLatin1(fingerprint));
+            }
+        }
+    }
     for (auto it = files.begin(); it != files.end();) {
         const QString path = QDir(m_root).filePath(it.key());
         if (safeRelative(path) != it.key() || !QFileInfo(path).isFile()) {
@@ -181,7 +209,8 @@ bool RomCache::makeRoom(qint64 incoming, const QStringList &protectedFiles, QStr
             continue;
         }
         used += QFileInfo(path).size();
-        if (!pinned.contains(path)) oldest.append({it.key(), it.value().toDouble()});
+        if (!pinned.contains(path) && !selectedGameDirs.contains(QFileInfo(path).absolutePath()))
+            oldest.append({it.key(), it.value().toDouble()});
         ++it;
     }
     std::sort(oldest.begin(), oldest.end(), [](const auto &a, const auto &b) { return a.second < b.second; });
@@ -194,7 +223,11 @@ bool RomCache::makeRoom(qint64 incoming, const QStringList &protectedFiles, QStr
         return false;
     }
     QStorageInfo storage(m_root);
-    if (!storage.isValid() || !storage.isReady() || storage.isReadOnly()) {
+    // macOS can report the writable APFS data volume as read-only through its
+    // root firmlink. Verify the actual cache directory before rejecting it.
+    QTemporaryFile writeProbe(m_root + "/.write-probe-XXXXXX");
+    if (!storage.isValid() || !storage.isReady() ||
+        (storage.isReadOnly() && !writeProbe.open())) {
         if (error) *error = QStringLiteral("ROM CACHE STORAGE IS NOT WRITABLE");
         return false;
     }

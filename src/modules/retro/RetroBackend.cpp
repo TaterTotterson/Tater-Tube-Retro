@@ -975,6 +975,25 @@ void RetroBackend::launch_game(const QString &systemId, const QString &path)
     beginServerGame(systemId, path);
 }
 
+void RetroBackend::launch_offline_game(const QString &systemId, const QString &path)
+{
+    launchLocalGame(systemId, path);
+    if (!m_process) return;
+    const GameServer server(m_dataRoot);
+    for (const auto &value : server.installedGames()) {
+        const QVariantMap game = value.toMap();
+        if (game.value("system").toString() != systemId ||
+            game.value("localPath").toString() != path ||
+            !GameServer::validId(game.value("id").toString())) continue;
+        m_sessionServer = std::make_shared<GameServer>(server);
+        m_serverSession = {{"id", game.value("id")}, {"system", systemId},
+                           {"title", game.value("title")}, {"path", path}};
+        m_currentTitle = game.value("title").toString();
+        if (m_serverIdentity.isEmpty()) m_serverIdentity = server.directory;
+        break;
+    }
+}
+
 void RetroBackend::launchLocalGame(const QString &systemId, const QString &path)
 {
     const SystemDef *def = systemById(systemId);

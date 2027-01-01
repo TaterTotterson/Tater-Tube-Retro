@@ -20,5 +20,6 @@ const char *god_install(const Server *server, Response *response, const char *id
                         char package[GOD_PACKAGE_PATH_SIZE]);
 
 uint32_t god_launch(const char *package);
+bool god_make_offline_space(uint64_t bytes);
 
 #endif

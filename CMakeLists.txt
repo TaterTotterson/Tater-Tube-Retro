@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(TaterTube VERSION 2.1.1 LANGUAGES CXX)
+project(TaterTube VERSION 2.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -61,7 +61,7 @@ if(BUILD_TESTING)
         add_executable(game-server-test tests/GameServerTest.cpp
             src/modules/retro/GameServer.cpp src/modules/retro/ServerGames.cpp
             src/modules/retro/RetroBackend.cpp src/modules/retro/RetroControls.cpp src/modules/retro/GamePortCatalog.cpp
-            src/modules/retro/RomCache.cpp)
+            src/modules/retro/RomCache.cpp src/offline/OfflineSyncBackend.cpp)
         target_compile_definitions(game-server-test PRIVATE TATER_TUBE_TEST_APP_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
         target_include_directories(game-server-test PRIVATE src ${Libdrm_INCLUDE_DIRS})
         target_link_libraries(game-server-test PRIVATE Qt6::Test Qt6::Quick Qt6::Network
@@ -148,7 +148,9 @@ if(BUILD_TESTING)
             "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QSG_RENDER_LOOP=basic")
 
         add_executable(usability-test tests/UsabilityTest.cpp src/input/InputManager.cpp
-            src/platform/SystemToolsBackend.cpp src/platform/DeviceSettingsBackend.cpp src/modules/retro/RomCache.cpp)
+            src/platform/SystemToolsBackend.cpp src/platform/DeviceSettingsBackend.cpp
+            src/modules/retro/RomCache.cpp src/modules/retro/GameServer.cpp
+            src/modules/retro/GamePortCatalog.cpp)
         target_include_directories(usability-test PRIVATE src)
         target_compile_definitions(usability-test PRIVATE TATER_TUBE_TEST_APP_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
         target_link_libraries(usability-test PRIVATE Qt6::Quick Qt6::Network Qt6::Concurrent Qt6::Test SDL2::SDL2)
@@ -158,25 +160,27 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME usability COMMAND usability-test)
         set_tests_properties(usability PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
-        add_executable(rom-cache-test tests/RomCacheTest.cpp src/modules/retro/RomCache.cpp)
+        add_executable(rom-cache-test tests/RomCacheTest.cpp src/modules/retro/RomCache.cpp
+            src/modules/retro/GameServer.cpp src/modules/retro/GamePortCatalog.cpp)
         add_executable(json-file-cache-test tests/JsonFileCacheTest.cpp)
         target_include_directories(json-file-cache-test PRIVATE src)
         target_link_libraries(json-file-cache-test PRIVATE Qt6::Core Qt6::Test)
         add_test(NAME json-file-cache COMMAND json-file-cache-test)
         target_include_directories(rom-cache-test PRIVATE src)
-        target_link_libraries(rom-cache-test PRIVATE Qt6::Core Qt6::Test)
+        target_link_libraries(rom-cache-test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
         add_test(NAME rom-cache COMMAND rom-cache-test)
 
         add_executable(game-port-catalog-test
             tests/GamePortCatalogTest.cpp
             src/modules/retro/RomCache.cpp
+            src/modules/retro/GameServer.cpp
             src/modules/retro/GamePortCatalog.cpp
         )
         target_include_directories(game-port-catalog-test PRIVATE src)
         target_compile_definitions(game-port-catalog-test PRIVATE
             TATER_TUBE_TEST_APP_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
         )
-        target_link_libraries(game-port-catalog-test PRIVATE Qt6::Core Qt6::Test)
+        target_link_libraries(game-port-catalog-test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
         add_test(NAME game-port-catalog COMMAND game-port-catalog-test)
     endif()
 endif()
@@ -187,6 +191,8 @@ endif()
 
 add_executable(240mp
     src/main.cpp
+    src/offline/OfflineSyncBackend.cpp
+    src/offline/OfflineSyncBackend.h
     src/platform/DeviceSettingsBackend.cpp
     src/platform/DeviceSettingsBackend.h
     src/platform/SystemToolsBackend.cpp

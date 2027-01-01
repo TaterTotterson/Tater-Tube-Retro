@@ -1,0 +1,13 @@
+build/
+build-*/
+test-update/
+*.elf
+*.nacp
+*.nro
+*.map
+*.nsp
+!home/uSystem.nsp
+*.nso
+*.npdm
+*.lst
+.ffmpeg/

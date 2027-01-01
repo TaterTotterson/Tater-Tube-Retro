@@ -261,6 +261,8 @@ static bool line(Response *r, char *dest, size_t cap)
 
 void disconnect(Response *r)
 {
+    if (r->local) fclose(r->local);
+    r->local = NULL;
     if (r->fd >= 0)
         close(r->fd);
     r->fd = -1;
@@ -525,6 +527,19 @@ bool github_request(Response *r, const char *path, Progress progress)
 
 int receive(Response *r, void *data, size_t size)
 {
+    if (r->local) {
+        size_t n = fread(data, 1, size, r->local);
+        r->received += n;
+        if (n == 0 && ferror(r->local)) {
+            SDL_strlcpy(r->error, "Could not read the offline video.", sizeof(r->error));
+            return -1;
+        }
+        if (n == 0 && r->known && r->received < r->total) {
+            SDL_strlcpy(r->error, "The offline video is incomplete.", sizeof(r->error));
+            return -1;
+        }
+        return (int)n;
+    }
     if (r->ended || (r->known && r->received == r->total))
         return 0;
     if (r->chunked && !r->chunk) {
@@ -560,6 +575,33 @@ int receive(Response *r, void *data, size_t size)
     if (r->chunked)
         r->chunk -= size;
     return (int)size;
+}
+
+bool local_file_response(Response *r, const char *path, const char *output)
+{
+    memset(r, 0, sizeof(*r));
+    r->fd = -1;
+    r->local = fopen(path, "rb");
+    if (!r->local) {
+        SDL_strlcpy(r->error, "Offline video is unavailable.", sizeof(r->error));
+        return false;
+    }
+    if (fseek(r->local, 0, SEEK_END) != 0) {
+        disconnect(r);
+        SDL_strlcpy(r->error, "Could not read offline video.", sizeof(r->error));
+        return false;
+    }
+    long size = ftell(r->local);
+    if (size <= 0 || fseek(r->local, 0, SEEK_SET) != 0) {
+        disconnect(r);
+        SDL_strlcpy(r->error, "Offline video is incomplete.", sizeof(r->error));
+        return false;
+    }
+    r->known = true;
+    r->status = 200;
+    r->total = (uint64_t)size;
+    SDL_strlcpy(r->output, output, sizeof(r->output));
+    return true;
 }
 
 bool exact(Response *r, void *data, size_t size)

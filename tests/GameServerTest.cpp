@@ -1,6 +1,7 @@
 #include "modules/retro/GamePortCatalog.h"
 #include "modules/retro/RetroBackend.h"
 #include "modules/retro/RetroControls.h"
+#include "offline/OfflineSyncBackend.h"
 #include <QtTest>
 #include <QQmlEngine>
 #include <QQmlContext>
@@ -10,6 +11,7 @@
 #include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QCryptographicHash>
 
 namespace {
     static void save(const QString &path, const QByteArray &data) {
@@ -44,7 +46,109 @@ private slots:
     void extendedSystems();
     void qmlScreens();
     void pairedPlayers();
+    void clearOfflineKeepsGames();
+    void gameCenterInstallAppearsOffline();
+    void offlineGameReportRetries();
 };
+
+void GameServerTest::offlineGameReportRetries()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QTcpServer listener;
+    QVERIFY(listener.listen(QHostAddress::LocalHost));
+    const quint16 port = listener.serverPort();
+    listener.close();
+    config(dir.path(), QString(64, 'c'), {},
+           QStringLiteral("http://127.0.0.1:%1").arg(port));
+    GameServer server(dir.path());
+    QNetworkAccessManager manager;
+    QSignalSpy requests(&manager, &QNetworkAccessManager::finished);
+    const QJsonObject report{{"session_id", "offline-test-1"},
+                             {"started_at_ms", 1234567890}, {"state", "stopped"},
+                             {"game_id", QString(64, 'a')}, {"title", "Offline Game"},
+                             {"system", "nes"}, {"elapsed_seconds", 42}};
+    server.reportPlayback(manager, report);
+    const QDir queued(server.directory + "/playback-events");
+    QCOMPARE(queued.entryList({"*.json"}, QDir::Files).size(), 1);
+    QTRY_COMPARE(requests.size(), 1);
+    QVERIFY(listener.listen(QHostAddress::LocalHost, port));
+    QByteArray received;
+    connect(&listener, &QTcpServer::newConnection, &listener, [&] {
+        QTcpSocket *socket = listener.nextPendingConnection();
+        connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+            received += socket->readAll();
+            if (!received.contains("\r\n\r\n") || !received.contains("offline-test-1")) return;
+            socket->write("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            socket->disconnectFromHost();
+        });
+    });
+    server.flushPlayback(manager);
+    QTRY_VERIFY(received.contains("POST /api/v1/player/games/playback "));
+    QTRY_VERIFY(queued.entryList({"*.json"}, QDir::Files).isEmpty());
+    QVERIFY(received.contains("\"elapsed_seconds\":42"));
+}
+
+void GameServerTest::gameCenterInstallAppearsOffline()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    config(dir.path(), "player-token");
+    GameServer server(dir.path());
+    const QString id(64, 'a');
+    const QVariantList files{QVariantMap{{"id", QString(64, 'b')},
+                                        {"name", "game.nes"}, {"size", 4},
+                                        {"version", "v1"}}};
+    const QVariantMap game{{"id", id}, {"system", "nes"},
+                           {"title", "Installed from Game Center"}, {"files", files}};
+    save(server.directory + "/catalog.json", QJsonDocument(QJsonObject{
+        {"games", QJsonArray{QJsonObject::fromVariantMap(game)}},
+        {"bios", QJsonObject{}}}).toJson());
+    const QByteArray fingerprint = QCryptographicHash::hash(server.base.toUtf8() +
+        QJsonDocument::fromVariant(files).toJson(QJsonDocument::Compact),
+        QCryptographicHash::Sha256).toHex();
+    const QString path = dir.filePath("rom-cache/files/server/") +
+        QString::fromLatin1(fingerprint) + "/game.nes";
+    save(path, "game");
+    QCOMPARE(server.installedGames().first().toMap().value("status").toString(), "Play");
+    OfflineSyncBackend offline(dir.path());
+    QCOMPARE(offline.library().size(), 1);
+    QCOMPARE(offline.library().first().toMap().value("localPath").toString(), path);
+    QVERIFY(offline.clearAll());
+    QCOMPARE(offline.library().size(), 1);
+    QFile::remove(path);
+    QVERIFY(offline.library().isEmpty());
+}
+
+void GameServerTest::clearOfflineKeepsGames()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString gamePath = dir.filePath("rom-cache/files/server/game.nes");
+    save(gamePath, "game");
+    const QString videoPath = dir.filePath("offline/media/" + QString(64, 'b') + ".mp4");
+    save(videoPath, "video");
+    const QVariantMap game{{"id", QString(64, 'a')}, {"system", "nes"},
+                           {"title", "Installed game"}, {"localPath", gamePath}, {"complete", true}};
+    const QVariantMap video{{"categoryId", "local:movies"}, {"sourceIndex", 0},
+                            {"path", "movie.mp4"}, {"mediaType", "movie"},
+                            {"streamUrl", "http://example.test/movie"}, {"complete", true}};
+    save(dir.filePath("offline/selections.json"), QJsonDocument(QJsonObject{
+        {"version", 1}, {"items", QJsonArray{QJsonObject::fromVariantMap(game),
+                                              QJsonObject::fromVariantMap(video)}}}).toJson());
+
+    OfflineSyncBackend offline(dir.path());
+    QVERIFY(offline.selected(game));
+    QVERIFY(offline.selected(video));
+    QVERIFY(offline.clearAll());
+    QVERIFY(QFileInfo::exists(gamePath));
+    QVERIFY(!QFileInfo::exists(videoPath));
+    QVERIFY(!offline.selected(game));
+    QVERIFY(!offline.selected(video));
+    QCOMPARE(offline.library().size(), 1);
+    QVERIFY(offline.toggle(game));
+    QVERIFY(offline.selected(game));
+}
 
 void GameServerTest::emulatorMovement()
 {
@@ -594,6 +698,29 @@ Item {
         QVERIFY(!page->property("showingTransfer").toBool());
         QVERIFY(games->property("interactive").toBool());
         QCOMPARE(games->property("currentIndex").toInt(), 2);
+
+        // A selected game uses the shared launch card, while library loading
+        // keeps its own progress view.
+        page->setProperty("launchTitle", "Neon Rally '98");
+        page->setProperty("launchKind", "PLAYSTATION");
+        page->setProperty("launchArtwork", art);
+        page->setProperty("portSetupPhase", "");
+        page->setProperty("gameSessionActive", true);
+        page->setProperty("mode", "loading");
+        auto *launch = page->findChild<QQuickItem *>("gameLaunchScreen");
+        QVERIFY(launch && launch->isVisible());
+        QCOMPARE(launch->property("gameTitle").toString(), "Neon Rally '98");
+        QCOMPARE(launch->property("artwork").toString(), art);
+        auto *oldDownload = page->findChild<QQuickItem *>("romDownload");
+        QVERIFY(!oldDownload || !oldDownload->isVisible());
+        if (!out.isEmpty()) {
+            window.resize(1280,720);
+            item->setSize({1280,720});
+            QTest::qWait(80);
+            QVERIFY(window.grabWindow().save(out + "launch-1280.png"));
+        }
+        page->setProperty("gameSessionActive", false);
+        page->setProperty("mode", "games");
     }
 
 void GameServerTest::pairedPlayers() {

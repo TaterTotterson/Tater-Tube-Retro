@@ -8,6 +8,8 @@ static const char log_path[] =
     "\\Device\\Harddisk0\\Partition1\\Apps\\Tater-Tube-Retro-Xbox360\\retro-presence.log";
 static const char config_path[] =
     "\\Device\\Harddisk0\\Partition1\\Apps\\Tater-Tube-Retro-Xbox360\\retro360.cfg";
+static const char queue_path[] =
+    "\\Device\\Harddisk0\\Partition1\\Apps\\Tater-Tube-Retro-Xbox360\\retro-activity-queue.bin";
 enum { caller = 1, family_ipv4 = 2, stream_socket = 1, tcp = 6,
        socket_level = 0xffff, insecure_option = 0x5801,
        send_timeout_option = 0x1005, receive_timeout_option = 0x1006 };
@@ -174,6 +176,93 @@ static int report_retry(const Server *server, uint32_t title, uint32_t session,
     return code;
 }
 
+typedef struct {
+    uint32_t title, session, started, elapsed;
+    char host[24];
+    uint32_t token_hash;
+} PendingStop;
+static struct {
+    uint32_t magic, count;
+    PendingStop items[256];
+} stop_queue;
+
+static uint32_t hash_token(const char *token)
+{
+    uint32_t hash = 2166136261u;
+    for (unsigned i = 0; token[i]; ++i) { hash ^= (uint8_t)token[i]; hash *= 16777619u; }
+    return hash;
+}
+
+static bool open_queue(HANDLE *file, uint32_t access, uint32_t disposition)
+{
+    ANSI_STRING name = {(uint16_t)length(queue_path), (uint16_t)(length(queue_path) + 1), queue_path};
+    OBJECT_ATTRIBUTES attributes = {0, &name, 0};
+    IO_STATUS_BLOCK io = {0};
+    NTSTATUS status = NtCreateFile(file, access | SYNCHRONIZE, &attributes, &io, 0,
+                                   FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                   disposition, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    return NT_SUCCESS(status);
+}
+
+static void load_stops(void)
+{
+    stop_queue.magic = 0x54545251u;
+    stop_queue.count = 0;
+    HANDLE file = 0;
+    if (!open_queue(&file, GENERIC_READ, FILE_OPEN)) return;
+    IO_STATUS_BLOCK io = {0};
+    NTSTATUS status = NtReadFile(file, 0, 0, 0, &io, &stop_queue, sizeof(stop_queue), 0);
+    (void)NtClose(file);
+    if (!NT_SUCCESS(status) || io.information != sizeof(stop_queue) ||
+        stop_queue.magic != 0x54545251u || stop_queue.count > 256) {
+        stop_queue.magic = 0x54545251u;
+        stop_queue.count = 0;
+    }
+}
+
+static bool save_stops(void)
+{
+    HANDLE file = 0;
+    if (!open_queue(&file, GENERIC_WRITE, FILE_OPEN_IF)) return false;
+    IO_STATUS_BLOCK io = {0};
+    uint64_t offset = 0;
+    NTSTATUS status = NtWriteFile(file, 0, 0, 0, &io, &stop_queue, sizeof(stop_queue), &offset);
+    (void)NtClose(file);
+    return NT_SUCCESS(status) && io.information == sizeof(stop_queue);
+}
+
+static bool queue_stop(const Server *server, uint32_t title, uint32_t session,
+                       uint32_t started, uint32_t elapsed)
+{
+    if (stop_queue.count >= 256) return false;
+    PendingStop *item = &stop_queue.items[stop_queue.count++];
+    *item = (PendingStop){title, session, started, elapsed, {0}, hash_token(server->token)};
+    for (unsigned i = 0; server->host[i] && i < sizeof(item->host) - 1; ++i)
+        item->host[i] = server->host[i];
+    if (save_stops()) return true;
+    --stop_queue.count;
+    return false;
+}
+
+static void flush_stops(const Server *server)
+{
+    for (unsigned i = 0; i < stop_queue.count; ++i) {
+        PendingStop *item = &stop_queue.items[i];
+        if (hash_token(server->token) != item->token_hash) continue;
+        bool same = true;
+        for (unsigned j = 0; j < sizeof(item->host); ++j)
+            if (item->host[j] != server->host[j]) { same = false; break; }
+        if (!same) continue;
+        int code = report_retry(server, item->title, item->session, item->started,
+                                item->elapsed, false);
+        if (code < 200 || code >= 300) return;
+        for (unsigned j = i + 1; j < stop_queue.count; ++j) stop_queue.items[j - 1] = stop_queue.items[j];
+        --stop_queue.count;
+        (void)save_stops();
+        return; // One report per stable loop, away from a title transition.
+    }
+}
+
 static uint32_t title_id(CurrentTitleId get_id)
 {
     uint32_t id = get_id();
@@ -328,6 +417,7 @@ void plugin_main(HANDLE module)
         return;
     }
     if (!network_start()) return;
+    load_stops();
     uint64_t time = 0;
     KeQuerySystemTime(&time);
     uint32_t serial = (uint32_t)(time >> 16);
@@ -347,12 +437,11 @@ void plugin_main(HANDLE module)
 #ifdef XBOX360_TRACE_TITLE_DISPLAY
         trace_title_display(current);
 #endif
-        if (current != active) {
+        bool changed = current != active;
+        if (changed) {
             if (active) {
-                // Do not perform network work during a title switch back to
-                // Retro. Retro's own app heartbeat clears game presence once
-                // its network stack is ready; otherwise the lease expires.
-                xsdk_plugin_log("presence: left title=%08X", active);
+                bool queued = queue_stop(&server, active, session, started, elapsed);
+                xsdk_plugin_log("presence: left title=%08X queued=%u", active, queued);
             }
             active = current;
             elapsed = 0;
@@ -373,6 +462,7 @@ void plugin_main(HANDLE module)
                 xsdk_plugin_log("presence: heartbeat title=%08X http=%d", active, code);
             }
         }
+        if (!changed && second % 5 == 0) flush_stops(&server);
         (void)KeDelayExecutionThread(0, 0, &interval);
     }
 }

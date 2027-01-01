@@ -272,7 +272,9 @@ const char *play_video(const Server *server, Response *response, const Row *row,
 {
     *result = (VideoResult){0};
     const char *error;
-    if (!server_media(server, response, row, progress))
+    if (!strncmp(row->link, "game:/offline/", sizeof("game:/offline/") - 1) ?
+        !local_file_response(response, row->link, "xbox-xvid-16x9-v1") :
+        !server_media(server, response, row, progress))
         error = response->error;
     else if (!strcmp(response->output, "xbox-xvid-16x9-v1"))
         error = play_avi(response, true, width, height, progress, result);

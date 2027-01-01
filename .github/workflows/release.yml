@@ -407,9 +407,97 @@ jobs:
           path: inventory/inventory.json
           if-no-files-found: error
 
+  build-switch-boot-logo:
+    name: Build optional Switch boot logo
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: Install patcher dependencies
+        run: |
+          python3 -m venv .switch-logo-venv
+          .switch-logo-venv/bin/pip install --disable-pip-version-check Pillow ips.py
+      - name: Fetch latest patcher and generate the logo ZIP
+        run: |
+          .switch-logo-venv/bin/python platforms/switch/boot-logo/build.py \
+            --tag "$GITHUB_REF_NAME" \
+            --output "switch-logo-artifacts/Tater-Tube-Retro-$GITHUB_REF_NAME-switch-boot-logo.zip"
+      - name: Stage the optional logo in the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release-inventory.py stage --input switch-logo-artifacts --group switch-boot-logo --output inventory
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: switch-boot-logo-package
+          path: switch-logo-artifacts/*.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: inventory-switch-boot-logo
+          path: inventory/inventory.json
+          if-no-files-found: error
+
+  build-switch:
+    name: Build Nintendo Switch app and HOME update
+    needs: [prepare, build-switch-boot-logo]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: switch-boot-logo-package
+          path: switch-logo-package
+      - name: Build the Switch app with devkitPro
+        run: |
+          docker run --rm --init \
+            --env "SWITCH_RELEASE_TAG=$GITHUB_REF_NAME" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/src" \
+            --workdir /src devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282 \
+            bash -lc '
+              set -euo pipefail
+              apt-get update -qq
+              apt-get install -y -qq python3-pil >/dev/null
+              export DEVKITPRO=/opt/devkitpro
+              source "$DEVKITPRO/switchvars.sh"
+              platforms/switch/tools/build_libnx.sh
+              export FFMPEG_BUILD_DIR=/src/out/switch-ffmpeg-release
+              export FFMPEG_PREFIX="$FFMPEG_BUILD_DIR/install"
+              platforms/switch/tools/build_ffmpeg.sh
+              make -C platforms/switch/activity LIBNX=/src/out/switch-libnx/nx -j4
+              make -C platforms/switch UI_PYTHON=python3 FFMPEG_PREFIX="$FFMPEG_PREFIX" \
+                APP_VERSION="${SWITCH_RELEASE_TAG#v}" -j4
+              python3 platforms/switch/tools/package_preview.py \
+                --tag "$SWITCH_RELEASE_TAG" \
+                --pinned-core-archive \
+                --boot-logo-zip "/src/switch-logo-package/Tater-Tube-Retro-$SWITCH_RELEASE_TAG-switch-boot-logo.zip" \
+                --output "/src/switch-artifacts/Tater-Tube-Retro-$SWITCH_RELEASE_TAG-switch.zip"
+              cp platforms/switch/tater-tube-retro-switch.nro \
+                "/src/switch-artifacts/Tater-Tube-Retro-$SWITCH_RELEASE_TAG-switch.nro"
+              cp out/switch-home-support/ulaunch/bin/uRetro/main \
+                "/src/switch-artifacts/Tater-Tube-Retro-$SWITCH_RELEASE_TAG-switch-home.nso"
+              python3 platforms/switch/tools/verify_release.py \
+                "/src/switch-artifacts/Tater-Tube-Retro-$SWITCH_RELEASE_TAG-switch.zip" \
+                "/src/switch-artifacts/Tater-Tube-Retro-$SWITCH_RELEASE_TAG-switch.nro" \
+                "/src/switch-artifacts/Tater-Tube-Retro-$SWITCH_RELEASE_TAG-switch-home.nso" \
+                "$SWITCH_RELEASE_TAG"
+            '
+      - name: Stage Switch app assets in the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release-inventory.py stage --input switch-artifacts --group switch --output inventory
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: inventory-switch
+          path: inventory/inventory.json
+          if-no-files-found: error
+
   release:
     name: Publish images and OTA feeds
-    needs: [prepare, build-linux-arm64, build-pi-image, build-handheld, build-steam, build-xbox, build-xbox360]
+    needs: [prepare, build-linux-arm64, build-pi-image, build-handheld, build-steam, build-xbox, build-xbox360, build-switch-boot-logo, build-switch]
     runs-on: ubuntu-latest
     permissions:
       contents: write

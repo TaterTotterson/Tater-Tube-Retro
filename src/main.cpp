@@ -28,6 +28,7 @@
 #include "modules/youtube_playlist/YouTubePlaylistBackend.h"
 #include "modules/moonlight/MoonlightBackend.h"
 #include "modules/usenet/UsenetBackend.h"
+#include "offline/OfflineSyncBackend.h"
 #include "audio/MenuSoundPlayer.h"
 #include "player/MpvController.h"
 #include "input/InputManager.h"
@@ -191,6 +192,7 @@ int main(int argc, char *argv[]) {
     YouTubePlaylistBackend youtubePlaylistBackend(appRoot, dataRoot);
     MoonlightBackend    moonlightBackend(appRoot, dataRoot);
     UsenetBackend       usenetBackend(appRoot, dataRoot);
+    OfflineSyncBackend  offlineSyncBackend(dataRoot);
     MpvController       mpvController(appRoot, &appCore);
     InputManager        inputManager(dataRoot);
     systemTools.setGameBusyCheck([&retroBackend] { return retroBackend.isRunning(); });
@@ -274,6 +276,7 @@ int main(int argc, char *argv[]) {
     ctx->setContextProperty("mpvController", &mpvController);
     ctx->setContextProperty("inputManager",  &inputManager);
     ctx->setContextProperty("menuSoundPlayer", &menuSoundPlayer);
+    ctx->setContextProperty("offlineSyncBackend", &offlineSyncBackend);
     // QtQuick.Effects is unavailable on the stock handheld's Qt 6.2 runtime.
     ctx->setContextProperty("qtQuickEffectsAvailable", QT_VERSION >= QT_VERSION_CHECK(6, 5, 0));
 #ifdef Q_OS_MAC

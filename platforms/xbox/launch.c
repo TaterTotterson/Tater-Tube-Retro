@@ -2,6 +2,7 @@
 #include "display.h"
 #include "emulators.h"
 #include "http.h"
+#include "presence.h"
 
 #include <SDL.h>
 #include <errno.h>
@@ -300,7 +301,7 @@ static const char *arcade_target(const char *path, const Emulator *emu)
     return target;
 }
 
-const char *launch_rom(const Game *game, const char *system)
+const char *launch_rom(const Game *game, const char *system, const char *id)
 {
     char app_image[350];
     if (XeImageFileName->Length >= sizeof(app_image))
@@ -369,16 +370,19 @@ const char *launch_rom(const Game *game, const char *system)
         memcpy(data.rom, name, length - 4);
         data.rom[length - 4] = 0;
     }
+    xbox_presence_launch(id, game->title, system, launch_path, game->path);
+    draw_game_launch(game->title, "ROM", "Starting emulator...");
     xport_launch(launch_path, target_title, &data);
+    xbox_presence_cancel_launch();
     return "The emulator did not start.";
 }
 
 const char *launch_game(const Game *game)
 {
-    return launch_rom(game, "snes");
+    return launch_rom(game, "snes", NULL);
 }
 
-const char *launch_xbe(const char *file, const char *absolute)
+static const char *launch_game_xbe(const char *file, const char *absolute, const char *id, const char *title)
 {
     if (!xbe_exists(file))
         return "The file is missing or is not an Xbox executable.";
@@ -399,11 +403,16 @@ const char *launch_xbe(const char *file, const char *absolute)
     directory[length] = '\0';
     snprintf(boot_path, sizeof(boot_path), "D:\\%s", name + 1);
 
+    if (title)
+        xbox_presence_launch(id, title, "xbox", absolute, "");
     prepare_game_handoff(xbe_launch_checkpoint);
     // Xbox games can use D: for their data files when launched from the HDD.
     xbe_launch_checkpoint("Mapping D: to the Xbox game folder");
     if (!nxUnmountDrive('D'))
+    {
+        xbox_presence_cancel_launch();
         return "Could not release the Xbox app drive.";
+    }
     const char *error = "Could not open the Xbox game through its D: drive.";
     if (nxMountDrive('D', directory)) {
         xbe_launch_checkpoint("Checking the executable through D:");
@@ -417,18 +426,26 @@ const char *launch_xbe(const char *file, const char *absolute)
         }
         xbe_launch_checkpoint(error);
         if (!nxUnmountDrive('D')) {
+            xbox_presence_cancel_launch();
             XLaunchXBE(NULL);
             return "Could not release the Xbox game drive.";
         }
     }
     if (!nxMountDrive('D', previous)) {
+        xbox_presence_cancel_launch();
         XLaunchXBE(NULL);
         return "Could not restore the Retro app drive.";
     }
+    xbox_presence_cancel_launch();
     return error;
 }
 
-static const char *launch_hdd_xbe(const char *path)
+const char *launch_xbe(const char *file, const char *absolute)
+{
+    return launch_game_xbe(file, absolute, NULL, NULL);
+}
+
+static const char *launch_hdd_xbe(const char *path, const char *id, const char *title)
 {
     char target[300];
     int n = snprintf(target, sizeof(target), "\\Device\\Harddisk0\\Partition%d%s",
@@ -438,18 +455,18 @@ static const char *launch_hdd_xbe(const char *path)
                      path + 2);
     if (n < 0 || n >= (int)sizeof(target))
         return "The Xbox path is too long.";
-    return launch_xbe(path, target);
+    return launch_game_xbe(path, target, id, title);
 }
 
-const char *launch_shortcut(const char *path)
+const char *launch_shortcut(const char *path, const char *title)
 {
     if (!*path || !strchr("EFG", path[0]) || strncmp(path + 1, ":\\Games\\", 8) ||
         strstr(path, ".."))
         return "The Xbox game shortcut is missing.";
-    return launch_hdd_xbe(path);
+    return launch_hdd_xbe(path, NULL, title);
 }
 
-const char *launch_cached_xbox(const char *path)
+const char *launch_cached_xbox(const char *path, const char *id, const char *title)
 {
     const char *prefix = ":\\TaterXbox\\tt-";
     size_t start = strlen(prefix) + 1;
@@ -457,7 +474,7 @@ const char *launch_cached_xbox(const char *path)
         strspn(path + start, "0123456789abcdef") != 32 ||
         strcmp(path + start + 32, "\\game\\default.xbe"))
         return "Invalid Xbox game installation path.";
-    return launch_hdd_xbe(path);
+    return launch_hdd_xbe(path, id, title);
 }
 
 const char *launch_pc(void)

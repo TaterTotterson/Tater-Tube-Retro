@@ -9,8 +9,10 @@
 #include <QJsonDocument>
 #include <QLockFile>
 #include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QStorageInfo>
 #include <QTimer>
 #include <QUuid>
@@ -101,11 +103,61 @@ QNetworkRequest GameServer::authenticatedRequest(const QString &route) const
 void GameServer::reportPlayback(QNetworkAccessManager &manager, const QJsonObject &report) const
 {
     if (!paired()) return;
+    if (report.value("state").toString() == QStringLiteral("stopped")) {
+        const QString filename = QStringLiteral("%1-%2.json")
+            .arg(QDateTime::currentMSecsSinceEpoch(), 16, 10, QLatin1Char('0'))
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        const QJsonObject event{{"player", QString::fromLatin1(hash(token))},
+                                {"report", report}};
+        if (write(directory + "/playback-events/" + filename, compact(event))) {
+            flushPlayback(manager);
+            return;
+        }
+    }
     auto req = authenticatedRequest("playback");
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     req.setAttribute(QNetworkRequest::AutoDeleteReplyOnFinishAttribute, true);
     req.setTransferTimeout(6000);
     manager.post(req, compact(report));
+}
+
+void GameServer::flushPlayback(QNetworkAccessManager &manager) const
+{
+    if (!paired()) return;
+    static QSet<QString> inFlight;
+    if (inFlight.contains(directory)) return;
+    const QDir queue(directory + "/playback-events");
+    const QStringList files = queue.entryList({"*.json"}, QDir::Files, QDir::Name);
+    if (files.isEmpty()) return;
+    QString path;
+    QJsonObject report;
+    for (const QString &name : files) {
+        const QString candidate = queue.filePath(name);
+        const QJsonObject event = QJsonDocument::fromJson(read(candidate, 4096)).object();
+        if (event.value("player").toString() != QString::fromLatin1(hash(token))) continue;
+        const QJsonObject current = event.value("report").toObject();
+        if (current.value("state").toString() != QStringLiteral("stopped")) continue;
+        path = candidate;
+        report = current;
+        break;
+    }
+    if (path.isEmpty()) return;
+    auto req = authenticatedRequest("playback");
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    req.setTransferTimeout(6000);
+    inFlight.insert(directory);
+    QNetworkReply *reply = manager.post(req, compact(report));
+    QObject::connect(reply, &QNetworkReply::finished, &manager,
+            [thisCopy = *this, &manager, reply, path]() {
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool delivered = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+        reply->deleteLater();
+        inFlight.remove(thisCopy.directory);
+        if (delivered) {
+            QFile::remove(path);
+            QTimer::singleShot(0, &manager, [thisCopy, &manager] { thisCopy.flushPlayback(manager); });
+        }
+    });
 }
 
 GameServer::Response GameServer::request(const QString &route, qint64 maxBytes, const QByteArray &body,
@@ -247,6 +299,44 @@ QVariantMap GameServer::catalog(bool refresh) const
     map["activity"] = activity(online);
     map["offline"] = !online;
     return map;
+}
+
+QVariantList GameServer::installedGames() const
+{
+    QVariantList installed;
+    const auto games = catalog(false).value("games").toList();
+    for (const auto &value : games) {
+        QVariantMap game = value.toMap();
+        const QString id = game.value("id").toString();
+        const QString system = game.value("system").toString();
+        const QVariantList files = game.value("files").toList();
+        if (!validId(id) || system.isEmpty() || files.isEmpty()) continue;
+        const QString fingerprint = QString::fromLatin1(hash(base.toUtf8() +
+            QJsonDocument::fromVariant(files).toJson(QJsonDocument::Compact)));
+        const QString root = dataRoot + "/rom-cache/files/server/" + fingerprint;
+        QString first;
+        bool complete = true;
+        for (const auto &entry : files) {
+            const QVariantMap file = entry.toMap();
+            const QString name = file.value("name").toString();
+            const QString path = root + '/' + name;
+            bool validSize = false;
+            const qint64 size = file.value("size").toLongLong(&validSize);
+            if (!safePath(name) || !contained(dataRoot, QDir(dataRoot).relativeFilePath(path)) ||
+                !validSize || size < 0 || !QFileInfo(path).isFile() || QFileInfo(path).size() != size) {
+                complete = false;
+                break;
+            }
+            if (first.isEmpty()) first = path;
+        }
+        if (!complete || first.isEmpty()) continue;
+        game["localPath"] = first;
+        game["complete"] = true;
+        game["status"] = "Play";
+        game["detail"] = "Installed game";
+        installed.append(game);
+    }
+    return installed;
 }
 
 QString GameServer::artwork(const QString &art) const
