@@ -775,6 +775,8 @@ static void load_page(void)
         row(THEME, "Highlight Color", colors[prefs.color]);
         row(SOUNDS, "Menu Sounds", sounds[prefs.sound]);
         row(DISPLAY_SETTINGS, "Display", display_modes[active_display].name);
+        static const char *const drive_names[] = {"Automatic", "E:", "F:", "G:"};
+        row(INSTALL_DRIVE_SETTINGS, "Install Drive", drive_names[prefs.install_drive]);
         row(INFO, "Controls", "");
         row(LIVE_GAME_REPORTING, "Live Game Reporting", xbox_presence_status());
         break;
@@ -1016,6 +1018,15 @@ static void load_page(void)
         for (int i = 0; i < LEN(sounds); i++)
             row(SOUND, sounds[i], (int)prefs.sound == i ? "Selected" : "");
         break;
+    case INSTALL_DRIVE_SETTINGS: {
+        static const char *const names[] = {"Automatic", "E:", "F:", "G:"};
+        for (unsigned i = 0; i < 4; ++i) {
+            Row *option = add(INSTALL_DRIVE_SELECT, names[i], "",
+                              prefs.install_drive == i ? "Selected" : "", "");
+            if (option) option->number = i;
+        }
+        break;
+    }
     case INFO:
         row(INFO, "Move", "D-pad or stick");
         row(INFO, "Page through lists", "Left / right");
@@ -1439,6 +1450,8 @@ static const char *install_offline_rom(const Row *row, OfflineItem *item)
         const char *error = prepare_game_bundle(rom, &game, transfer_game);
         if (error) return error;
     } else if (!cached(rom, &game)) {
+        if (!xbox_make_offline_space(rom->size))
+            return "Not enough space for the selected ROM.";
         char link[120], path[PATH_SIZE + 4];
         snprintf(link, sizeof(link), GAME_FILES "%s", rom->file);
         snprintf(path, sizeof(path), APP_FILE("%s"), game.path);
@@ -1558,6 +1571,10 @@ static void run_game(Row *r)
         (void)offline_record_rom(OFFLINE_INDEX, &offline_items, r, game.path);
         report_game_launch(rom->id);
         notice(launch_rom(&game, system, rom->id));
+        return;
+    }
+    if (!xbox_make_offline_space(rom->size)) {
+        notice("Not enough space for this ROM, even after clearing older games.");
         return;
     }
     snprintf(link, sizeof(link), GAME_FILES "%s", rom->file);
@@ -1705,6 +1722,14 @@ static void activate(void)
     }
     case FILE_FOLDER:
         open_page(FILE_BROWSER, "File Browser", r->link, "");
+        break;
+    case INSTALL_DRIVE_SETTINGS:
+        open_page(INSTALL_DRIVE_SETTINGS, "Install Drive", "", "");
+        break;
+    case INSTALL_DRIVE_SELECT:
+        prefs.install_drive = r->number;
+        save();
+        load_page();
         break;
     case FILE_ITEM:
         open_page(FILE_ACTIONS, r->title, r->link, "");

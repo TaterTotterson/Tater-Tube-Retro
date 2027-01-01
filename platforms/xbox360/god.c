@@ -1,6 +1,7 @@
 #include "god.h"
 #include "god_storage.h"
 #include "paused_cache.h"
+#include "managed_space.h"
 #include "catalog.h"
 #ifndef HOST
 #include "offline.h"
@@ -620,15 +621,6 @@ static uint64_t reclaimable(const Paths *paths, const Record *record, uint64_t b
     return result;
 }
 
-static int least_recent(const void *a, const void *b)
-{
-    const Candidate *left = a, *right = b;
-    if (left->last_use != right->last_use)
-        return left->last_use < right->last_use ? -1 : 1;
-    int order = strcmp(left->key.title, right->key.title);
-    return order ? order : strcmp(left->key.package, right->key.package);
-}
-
 static const char *collect_candidates(const GodDrive *drive, const Key *current, uint64_t block,
                                       Candidate **candidates, size_t *count)
 {
@@ -693,42 +685,52 @@ static const char *collect_candidates(const GodDrive *drive, const Key *current,
     return NULL;
 }
 
+bool god_managed_collect(const GodDrive *drive, const char *exclude, uint64_t block,
+                         ManagedGame **list, size_t *count)
+{
+    Candidate *found = NULL;
+    size_t found_count = 0;
+    const Key none = {0};
+    const char *error = collect_candidates(drive, &none, block, &found, &found_count);
+    bool ok = error == NULL;
+    for (size_t i = 0; ok && i < found_count; ++i) {
+        Paths path;
+        make_paths(&path, drive, &found[i].key);
+        if (exclude && !strcmp(exclude, path.cache)) continue;
+        ManagedGame game = {.drive = drive, .kind = MANAGED_GOD,
+                            .bytes = found[i].bytes, .age = found[i].last_use};
+        strcpy(game.key.package.title, found[i].key.title);
+        strcpy(game.key.package.name, found[i].key.package);
+        ok = managed_game_add(list, count, &game);
+    }
+    free(found);
+    return ok;
+}
+
+bool god_managed_remove(const ManagedGame *game)
+{
+    if (!game || game->kind != MANAGED_GOD || !game->drive) return false;
+    Key key = {0};
+    strcpy(key.title, game->key.package.title);
+    strcpy(key.package, game->key.package.name);
+    if (!key_valid(&key)) return false;
+    Paths path;
+    Record record;
+    make_paths(&path, game->drive, &key);
+    return record_read(&path, &key, &record) &&
+           (record.phase == INSTALLED || record.phase == EVICTING) &&
+           evict(&path, &record);
+}
+
 bool god_make_offline_space(uint64_t bytes)
 {
-    struct statvfs app_disk, disk;
     const uint64_t reserve = 64ull * 1024 * 1024;
-    if (statvfs("game:/", &app_disk) || !app_disk.f_frsize || bytes > UINT64_MAX - reserve)
-        return false;
-    uint64_t available = (uint64_t)app_disk.f_bavail * app_disk.f_frsize;
-    if (available >= bytes + reserve) return true;
-    const GodDrive *drive = NULL;
-    for (unsigned i = 0; i < GOD_DRIVE_COUNT; ++i)
-        if (drive_space(&god_drives[i], &disk) && disk.f_frsize == app_disk.f_frsize &&
-            disk.f_blocks == app_disk.f_blocks && disk.f_bfree == app_disk.f_bfree) {
-            drive = &god_drives[i]; break;
-        }
+    if (bytes > UINT64_MAX - reserve) return false;
+    const GodDrive *drive = managed_app_drive();
+    const GodDrive *chosen = NULL;
     if (!drive) return false;
-    Candidate *candidates = NULL;
-    size_t count = 0;
-    const Key none = {0};
-    if (collect_candidates(drive, &none, disk.f_frsize, &candidates, &count)) {
-        free(candidates); return false;
-    }
-    qsort(candidates, count, sizeof(*candidates), least_recent);
-    uint64_t possible = available;
-    for (size_t i = 0; i < count; ++i)
-        possible = UINT64_MAX - possible < candidates[i].bytes ? UINT64_MAX : possible + candidates[i].bytes;
-    if (possible < bytes + reserve) { free(candidates); return false; }
-    for (size_t i = 0; i < count && available < bytes + reserve; ++i) {
-        Paths paths;
-        Record record;
-        make_paths(&paths, drive, &candidates[i].key);
-        if (!record_read(&paths, &candidates[i].key, &record) || !evict(&paths, &record) ||
-            statvfs("game:/", &app_disk)) { free(candidates); return false; }
-        available = (uint64_t)app_disk.f_bavail * app_disk.f_frsize;
-    }
-    free(candidates);
-    return available >= bytes + reserve;
+    ManagedTarget target = {drive, bytes + reserve};
+    return managed_make_space(&target, 1, NULL, &chosen) == NULL;
 }
 
 bool god_paused_collect(const GodDrive *drive, const char *exclude, uint64_t block,
@@ -825,67 +827,6 @@ static uint64_t remaining_space(const Manifest *game, const Paths *paths, uint64
     return need;
 }
 
-static const char *make_space(const Manifest *game, const Paths *paths, bool resume, bool allow_eviction)
-{
-    struct statvfs disk;
-    if (!drive_space(paths->drive, &disk))
-        return "The Xbox 360 install drive is unavailable.";
-    uint64_t block = disk.f_frsize;
-    uint64_t need = remaining_space(game, paths, block, resume);
-    if (!need)
-        return "An Xbox 360 staging file is invalid.";
-    uint64_t available = (uint64_t)disk.f_bavail * block;
-    if (available >= need)
-        return mkdirs(paths->staged_data) ? NULL : "Could not open the Xbox 360 install cache on this drive.";
-    if (!allow_eviction)
-        return "Space changed on the Xbox 360 install drive.";
-    PausedInstall *paused = NULL;
-    size_t paused_count = 0;
-    if (!paused_cache_list(paths->drive, paths->cache, block, &paused, &paused_count))
-        return "Could not read paused Xbox 360 downloads.";
-    Candidate *candidates = NULL;
-    size_t count = 0;
-    const char *error = collect_candidates(paths->drive, &game->key, block, &candidates, &count);
-    if (error) {
-        free(paused);
-        free(candidates);
-        return error;
-    }
-    if (count)
-        qsort(candidates, count, sizeof(*candidates), least_recent);
-    uint64_t potential = available;
-    for (size_t i = 0; i < paused_count && potential < need; ++i)
-        potential += paused[i].bytes;
-    for (size_t i = 0; i < count && potential < need; ++i)
-        potential += candidates[i].bytes;
-    if (potential < need)
-        error = "The drive cannot fit this game using Retro's install cache.";
-    else if (!mkdirs(paths->staged_data))
-        error = "Could not open the Xbox 360 install cache on this drive.";
-    for (size_t i = 0; !error && i < paused_count && available < need; ++i) {
-        if (!paused_cache_remove(paths->drive, &paused[i], block) ||
-            !drive_space(paths->drive, &disk)) {
-            error = "Could not remove an older paused Xbox 360 download.";
-            break;
-        }
-        available = (uint64_t)disk.f_bavail * block;
-    }
-    for (size_t i = 0; !error && i < count && available < need; ++i) {
-        Paths old;
-        Record record;
-        make_paths(&old, paths->drive, &candidates[i].key);
-        if (!record_read(&old, &candidates[i].key, &record) || !evict(&old, &record) ||
-            !drive_space(paths->drive, &disk)) {
-            error = "Could not remove an older Retro-installed game.";
-            break;
-        }
-        available = (uint64_t)disk.f_bavail * block;
-    }
-    free(paused);
-    free(candidates);
-    return error ? error : available < need ? "Could not free enough space for this game." : NULL;
-}
-
 static bool publish(const Paths *paths, Record *record)
 {
     const Manifest *game = &record->game;
@@ -980,9 +921,11 @@ const char *god_install(const Server *server, Response *response, const char *id
 
     InstallTarget targets[GOD_DRIVE_COUNT];
     unsigned count = 0;
+    const GodDrive *preferred = managed_selected_drive();
     const char *error = "No Xbox 360 game storage is mounted.";
     for (unsigned i = 0; i < GOD_DRIVE_COUNT; ++i) {
         const GodDrive *drive = &god_drives[i];
+        if (preferred && drive != preferred && !play_existing) continue;
         struct statvfs disk;
         if (!drive_space(drive, &disk))
             continue;
@@ -1044,25 +987,23 @@ const char *god_install(const Server *server, Response *response, const char *id
     if (play_existing)
         return "Reconnect the game's drive, or select Download & Install again.";
 
+    if (!count) return error;
+
     qsort(targets, count, sizeof(*targets), target_order);
-    for (unsigned pass = 0; pass < 2; ++pass) {
-        bool allow_eviction = pass != 0;
-        for (unsigned i = 0; i < count; ++i) {
-            const InstallTarget *target = &targets[i];
-            if (!allow_eviction && target->available < target->need)
-                break;
-            Paths paths;
-            make_paths(&paths, target->drive, &game.key);
-            error = make_space(&game, &paths, target->resume, allow_eviction);
-            if (error)
-                continue;
-            if (destination)
-                *destination = target->drive->label;
-            error = install_to_drive(server, response, id, &game, &paths, connecting, progress);
-            if (!error)
-                strcpy(package, paths.header);
-            return error;
-        }
-    }
+    ManagedTarget plan[GOD_DRIVE_COUNT];
+    for (unsigned i = 0; i < count; ++i)
+        plan[i] = (ManagedTarget){targets[i].drive, targets[i].need};
+    Paths exclude;
+    make_paths(&exclude, targets[0].drive, &game.key);
+    const GodDrive *chosen = NULL;
+    error = managed_make_space(plan, count, exclude.cache, &chosen);
+    if (error) return error;
+    Paths paths;
+    make_paths(&paths, chosen, &game.key);
+    if (!mkdirs(paths.staged_data))
+        return "Could not open the Xbox 360 install cache on this drive.";
+    if (destination) *destination = chosen->label;
+    error = install_to_drive(server, response, id, &game, &paths, connecting, progress);
+    if (!error) strcpy(package, paths.header);
     return error;
 }

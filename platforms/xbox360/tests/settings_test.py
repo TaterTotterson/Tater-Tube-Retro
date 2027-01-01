@@ -48,6 +48,13 @@ class SettingsTest(unittest.TestCase):
                     if (!options_set_guide(true, "game:/retro360-options.cfg")) return 7;
                     options_load(&options, "game:/retro360-options.cfg");
                     if (!options.guide_enabled) return 8;
+                    if (options.install_drive ||
+                        !options_set_install_drive(3, "game:/retro360-options.cfg")) return 12;
+                    options_load(&options, "game:/retro360-options.cfg");
+                    if (options.install_drive != 3) return 13;
+                    if (!options_save(&options, "game:/retro360-options.cfg")) return 14;
+                    options_load(&options, "game:/retro360-options.cfg");
+                    if (options.install_drive != 3) return 15;
                     unsigned short port = 0;
                     if (!ftp_start("127.0.0.1", htonl(0xff000000u), &port)) return 4;
                     printf("%u\n", port); fflush(stdout);

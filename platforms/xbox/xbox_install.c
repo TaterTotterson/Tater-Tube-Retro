@@ -1,10 +1,12 @@
 #include "xbox_install.h"
 #include "storage.h"
 #include "offline.h"
+#include "bundles.h"
 
 #include <SDL.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static int last_played_first(const void *a, const void *b)
 {
@@ -32,8 +34,8 @@ char xbox_install_drive(const uint64_t available[3], const uint64_t required[3],
     if (!count)
         return 0;
 
-    // Reclaim older paused downloads before completed installs on one drive.
-    // Freeing space on any other drive cannot help this install.
+    // Plan a single destination. Removing a game on another partition cannot
+    // help the selected destination, even when its game is older.
     qsort(candidates, count, sizeof(*candidates), last_played_first);
     for (unsigned i = 0; i < count; ++i) {
         unsigned disk = candidates[i].drive - 'E';
@@ -228,7 +230,8 @@ static bool list_cache(CachedInstall **entries, unsigned *count)
 
 static uint64_t next_play(const CachedInstall *entries, unsigned count)
 {
-    uint64_t newest = 0;
+    time_t wall = time(NULL);
+    uint64_t newest = wall > 0 ? (uint64_t)wall : 0;
     for (unsigned i = 0; i < count; ++i)
         if (entries[i].record.last_played > newest)
             newest = entries[i].record.last_played;
@@ -449,6 +452,38 @@ static uint64_t disk_space(char drive, uint64_t *cluster)
     return (uint64_t)free_clusters * *cluster;
 }
 
+static char app_drive(void)
+{
+    DWORD sectors, sector_bytes, free_clusters, total_clusters;
+    if (!GetDiskFreeSpaceA("D:\\", &sectors, &sector_bytes, &free_clusters, &total_clusters))
+        return 0;
+    uint64_t cluster = (uint64_t)sectors * sector_bytes;
+    uint64_t available = (uint64_t)free_clusters * cluster;
+    for (char drive = 'E'; drive <= 'G'; ++drive) {
+        uint64_t candidate_cluster;
+        if (disk_space(drive, &candidate_cluster) == available && candidate_cluster == cluster)
+            return drive;
+    }
+    return 0;
+}
+
+static bool remove_candidate(CachedInstall *entries, XboxInstallCandidate *candidates,
+                             unsigned index, unsigned count)
+{
+    unsigned item = candidates[index].index;
+    if (item == XBOX_DISC_INDEX_FLAG) return xbox_bundle_remove(false);
+    if (item == XBOX_ARCADE_INDEX_FLAG) return xbox_bundle_remove(true);
+    if (!(item & XBOX_ROM_INDEX_FLAG)) return evict(&entries[item]);
+    unsigned rom = item & ~XBOX_ROM_INDEX_FLAG;
+    if (!xbox_rom_remove(rom)) return false;
+    // The ROM cache is compacted after deletion; keep later planned indices valid.
+    for (unsigned i = index + 1; i < count; ++i)
+        if ((candidates[i].index & XBOX_ROM_INDEX_FLAG) &&
+            (candidates[i].index & ~XBOX_ROM_INDEX_FLAG) > rom)
+            --candidates[i].index;
+    return true;
+}
+
 static uint64_t rounded_size(uint64_t bytes, uint64_t cluster)
 {
     return (bytes + cluster - 1) / cluster * cluster;
@@ -523,21 +558,13 @@ bool xbox_make_offline_space(uint64_t bytes)
     uint64_t available = (uint64_t)free_clusters * cluster;
     uint64_t required = bytes + 32u * 1024u * 1024u;
     if (available >= required) return true;
-    char drive = 0;
-    for (char candidate = 'E'; candidate <= 'G'; ++candidate) {
-        uint64_t candidate_cluster;
-        uint64_t free_bytes = disk_space(candidate, &candidate_cluster);
-        if (candidate_cluster == cluster && free_bytes == available) {
-            drive = candidate;
-            break;
-        }
-    }
+    char drive = app_drive();
     if (!drive) return false;
     CachedInstall *entries = NULL;
     unsigned count = 0;
     if (!list_cache(&entries, &count)) return false;
-    XboxInstallCandidate *candidates = count ? malloc(count * sizeof(*candidates)) : NULL;
-    if (count && !candidates) { free(entries); return false; }
+    XboxInstallCandidate *candidates = malloc((count + XBOX_ROM_CANDIDATE_LIMIT + 2) * sizeof(*candidates));
+    if (!candidates) { free(entries); return false; }
     unsigned eligible = 0;
     uint64_t reclaimable = 0;
     for (unsigned i = 0; i < count; ++i) {
@@ -550,13 +577,19 @@ bool xbox_make_offline_space(uint64_t bytes)
             !entry->record.ready};
         reclaimable += size;
     }
+    unsigned roms = xbox_rom_candidates(candidates + eligible, drive, cluster);
+    for (unsigned i = 0; i < roms; ++i) reclaimable += candidates[eligible + i].bytes;
+    eligible += roms;
+    for (unsigned kind = 0; kind < 2; ++kind)
+        if (xbox_bundle_candidate(kind != 0, drive, cluster, candidates + eligible))
+            reclaimable += candidates[eligible++].bytes;
     if (available + reclaimable < required) {
         free(candidates); free(entries); return false;
     }
     qsort(candidates, eligible, sizeof(*candidates), last_played_first);
     bool ok = true;
     for (unsigned i = 0; available < required && i < eligible; ++i) {
-        if (!evict(&entries[candidates[i].index])) { ok = false; break; }
+        if (!remove_candidate(entries, candidates, i, eligible)) { ok = false; break; }
         available = disk_space(drive, &cluster);
     }
     free(candidates);
@@ -818,6 +851,7 @@ static const char *find_install_drive(const XboxGame *game, const Manifest *mani
     for (unsigned i = 0; i < 3; ++i) {
         char d = 'E' + i;
         required[i] = UINT64_MAX;
+        if (prefs.install_drive && prefs.install_drive != i + 1) continue;
         available[i] = disk_space(d, &cluster[i]);
         if (!cluster[i])
             continue;
@@ -831,6 +865,8 @@ static const char *find_install_drive(const XboxGame *game, const Manifest *mani
             resumable[i] = true;
         }
         required[i] = install_space(d, folder, manifest, cluster[i], resumable[i]);
+        if (old && !resumable[i])
+            available[i] += reclaimable_install(old, cluster[i]);
         if (resumable[i] && available[i] >= required[i] && !resume_drive)
             resume_drive = d;
     }
@@ -842,8 +878,8 @@ static const char *find_install_drive(const XboxGame *game, const Manifest *mani
         // Preflight each destination so no games are removed for an install
         // that cannot fit. Existing copies of the selected game are handled
         // separately and only on the chosen destination.
-        candidates = count ? malloc(count * sizeof(*candidates)) : NULL;
-        if (count && !candidates)
+        candidates = malloc((count + XBOX_ROM_CANDIDATE_LIMIT + 2) * sizeof(*candidates));
+        if (!candidates)
             return "There is not enough memory to prepare the install.";
         unsigned eligible = 0;
         for (unsigned i = 0; i < count; ++i) {
@@ -851,23 +887,29 @@ static const char *find_install_drive(const XboxGame *game, const Manifest *mani
             unsigned disk = item->drive - 'E';
             if (required[disk] == UINT64_MAX)
                 continue;
-            if (item == previous[disk]) {
-                if (!resumable[disk])
-                    available[disk] += reclaimable_install(item, cluster[disk]);
-                continue;
-            }
-            if (pinned_offline_game(item->record.game.id)) continue;
+            if (item == previous[disk]) continue;
+            if (item != previous[disk] && pinned_offline_game(item->record.game.id)) continue;
             uint64_t bytes = reclaimable_install(item, cluster[disk]);
             if (bytes)
                 candidates[eligible++] = (XboxInstallCandidate){item->drive, bytes,
                     item->record.ready ? item->record.last_played : item->created, i,
                     !item->record.ready};
         }
+        char rom_drive = app_drive();
+        if (rom_drive && required[rom_drive - 'E'] != UINT64_MAX) {
+            eligible += xbox_rom_candidates(candidates + eligible, rom_drive,
+                                            cluster[rom_drive - 'E']);
+            for (unsigned kind = 0; kind < 2; ++kind)
+                if (xbox_bundle_candidate(kind != 0, rom_drive, cluster[rom_drive - 'E'],
+                                          candidates + eligible)) ++eligible;
+        }
         *drive = xbox_install_drive(available, required, candidates, eligible, &through);
     }
     if (!*drive) {
         free(candidates);
-        return "There is not enough free space on E:, F: or G: to install this game.";
+        return prefs.install_drive ?
+            "Not enough space on the selected install drive for this game." :
+            "There is not enough free space on E:, F: or G: to install this game.";
     }
 
     unsigned disk = *drive - 'E';
@@ -876,10 +918,10 @@ static const char *find_install_drive(const XboxGame *game, const Manifest *mani
     if (previous[disk] && !*resume && !evict(previous[disk]))
         error = "Could not replace the old version of this Xbox game.";
     for (unsigned i = 0; !error && i < through; ++i) {
-        if (disk_space(*drive, &cluster[disk]) >= required[disk])
-            break;
-        if (candidates[i].drive == *drive && !evict(&entries[candidates[i].index]))
-            error = "Could not remove an older Xbox game install.";
+        if (disk_space(*drive, &cluster[disk]) >= required[disk]) break;
+        if (candidates[i].drive == *drive &&
+            !remove_candidate(entries, candidates, i, through))
+            error = "Could not remove an older Retro-managed game or ROM.";
     }
     free(candidates);
     if (!error && disk_space(*drive, &cluster[disk]) < required[disk])

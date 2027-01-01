@@ -57,10 +57,11 @@ destination folder and press **X** to paste it.
 
 The first Settings rows are Tater Tube Server, Offline Library, Sync Offline,
 and File Browser. FTP, Software Update, Features, Highlight Color, Menu Sounds,
-Display, and Controls follow.
+Display, Install Drive, and Controls follow.
 Features controls which Home sections appear. Color, sounds, feature choices,
 display mode, and FTP state are saved separately from the pairing token in
-`retro360-options.cfg` beside `default.xex`.
+`retro360-options.cfg` beside `default.xex`. The Install Drive choice uses a
+small `.drive` file beside it so older Retro builds can still read their settings.
 
 ### Offline Library
 
@@ -76,6 +77,17 @@ game needs space, Retro can remove older games it installed under its normal
 storage rules. Offline watch progress and supported game sessions are sent
 to the server after reconnecting; the game activity plugin records native
 360 play time while a game is running.
+
+### Install Drive
+
+Choose **Automatic**, **Internal hard drive**, or a mounted USB drive in
+**Settings → Install Drive**. GoD and Arcade downloads use the selected drive.
+If that drive needs room, Retro removes older paused downloads first, then
+its least recently played installed games and ROMs on that same drive. It
+does not delete from another drive to make one install fit. Salvia ROMs stay
+beside Retro, so they can only free space on the drive that holds Retro.
+Changing the setting does not move existing games; Game Center can still play
+them from their original drives.
 
 To boot Retro as the Xbox 360 dashboard with DashLaunch, set `[Paths]` →
 `Default` in `Hdd:\launch.ini` to

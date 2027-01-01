@@ -16,6 +16,13 @@ typedef struct {
     bool paused;
 } XboxInstallCandidate;
 
+enum { XBOX_ROM_INDEX_FLAG = 1u << 31, XBOX_DISC_INDEX_FLAG = 1u << 30,
+       XBOX_ARCADE_INDEX_FLAG = 1u << 29, XBOX_ROM_CANDIDATE_LIMIT = 48 };
+unsigned xbox_rom_candidates(XboxInstallCandidate out[XBOX_ROM_CANDIDATE_LIMIT], char drive,
+                             uint64_t cluster);
+bool xbox_rom_remove(unsigned index);
+void xbox_rom_played(const char *relative);
+
 bool xbox_install_path_valid(const char *path);
 bool xbox_install_version_valid(const char *version);
 char xbox_install_drive(const uint64_t available[3], const uint64_t required[3],

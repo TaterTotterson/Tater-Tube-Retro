@@ -53,13 +53,14 @@ static bool load(const char *path)
               read_line(fp, s.token, sizeof(s.token)) &&
               read_line(fp, line, sizeof(line)) && // Discard the retired folder field.
               read_line(fp, line, sizeof(line)) &&
-              SDL_sscanf(line, "%u %u %u %u %u %u %u", &s.color, &s.sound, &s.hidden,
-                         &retired_snes, &s.display, &setup, &ftp_disabled) >= 3 &&
+              SDL_sscanf(line, "%u %u %u %u %u %u %u %u", &s.color, &s.sound, &s.hidden,
+                         &retired_snes, &s.display, &setup, &ftp_disabled, &s.install_drive) >= 3 &&
               s.color < 8 && s.sound < 7 && (!*s.token || (address_valid(s.address) && token_valid(s.token)));
     fclose(fp);
     if (ok) {
         if (s.display >= DISPLAY_COUNT)
             s.display = DISPLAY_SD;
+        if (s.install_drive > 3) s.install_drive = 0;
         s.setup = setup != 0;
         s.ftp_disabled = ftp_disabled != 0;
         prefs = s;
@@ -81,9 +82,9 @@ static bool write_settings(void)
     if (!fp)
         return false;
     // Keep the retired SNES field in place so older builds can still read this file.
-    bool ok = fprintf(fp, "TATER-XBOX-1\n%s\n%s\n\n%u %u %u 0 %u %u %u\n", prefs.address, prefs.token,
+    bool ok = fprintf(fp, "TATER-XBOX-1\n%s\n%s\n\n%u %u %u 0 %u %u %u %u\n", prefs.address, prefs.token,
                       prefs.color, prefs.sound, prefs.hidden, prefs.display,
-                      (unsigned)prefs.setup, (unsigned)prefs.ftp_disabled) > 0;
+                      (unsigned)prefs.setup, (unsigned)prefs.ftp_disabled, prefs.install_drive) > 0;
     if (fclose(fp) || !ok)
         return false;
     if (exists(cfg)) {

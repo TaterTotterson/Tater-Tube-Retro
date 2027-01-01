@@ -623,18 +623,20 @@ int main(int argc, char **argv)
     prefs.sound = 3;
     prefs.color = 1;
     prefs.display = DISPLAY_720P;
+    prefs.install_drive = 2;
     assert(save_settings());
     memset(&prefs, 0, sizeof(prefs));
     read_settings();
     assert(prefs.setup && prefs.sound == 3 && prefs.color == 1 && !strcmp(prefs.token, ID));
-    assert(prefs.display == DISPLAY_720P);
+    assert(prefs.display == DISPLAY_720P && prefs.install_drive == 2);
     FILE *capped = fopen("retro.cfg", "wb");
     assert(capped);
     fprintf(capped, "TATER-XBOX-1\n%s\n%s\n\n1 3 0 1 %u 1 1 24\n", host, ID, DISPLAY_720P);
     assert(!fclose(capped));
     memset(&prefs, 0, sizeof(prefs));
     read_settings();
-    assert(prefs.display == DISPLAY_720P && prefs.ftp_disabled && !strcmp(prefs.token, ID));
+    assert(prefs.display == DISPLAY_720P && prefs.ftp_disabled && !prefs.install_drive &&
+           !strcmp(prefs.token, ID));
     // The old settings layout had a manual NetISO folder. Keep the pairing only.
     FILE *legacy = fopen("retro.cfg", "wb");
     assert(legacy);
@@ -723,6 +725,10 @@ int main(int argc, char **argv)
     open_page(SETTINGS, "Settings", "", "");
     assert(count >= 4 && rows[0].action == PAIR && rows[1].action == OFFLINE_LIBRARY &&
            rows[2].action == OFFLINE_SYNC && rows[3].action == FILE_BROWSER);
+    bool install_setting = false;
+    for (int i = 0; i < count; ++i)
+        if (rows[i].action == INSTALL_DRIVE_SETTINGS) install_setting = true;
+    assert(install_setting);
     assert(rows[count - 1].action == LIVE_GAME_REPORTING);
     assert(!strcmp(rows[count - 1].detail, "XBDM needed"));
     open_page(LIVE_GAME_REPORTING, "Live Game Reporting", "", "");
@@ -840,6 +846,20 @@ int main(int argc, char **argv)
     };
     assert(xbox_install_drive((uint64_t[]){0, 0, 3}, needed, paused_installs, 3, &through) == 'G');
     assert(through == 2 && paused_installs[0].index == 2 && paused_installs[1].index == 1);
+    XboxInstallCandidate mixed_games[] = {
+        {'E', 3, 1, XBOX_ROM_INDEX_FLAG, false},
+        {'E', 3, 100, 7, false},
+        {'G', 6, 2, 8, false},
+    };
+    assert(xbox_install_drive((uint64_t[]){2, 0, 2}, needed, mixed_games, 3, &through) == 'G');
+    assert(through == 2 && mixed_games[0].index == XBOX_ROM_INDEX_FLAG &&
+           mixed_games[1].index == 8);
+    uint64_t e_only[] = {8, UINT64_MAX, UINT64_MAX};
+    assert(xbox_install_drive((uint64_t[]){2, 0, 2}, e_only, mixed_games, 3, &through) == 'E');
+    assert(through == 3 && mixed_games[2].index == 7);
+    uint64_t g_only[] = {UINT64_MAX, UINT64_MAX, 8};
+    assert(xbox_install_drive((uint64_t[]){2, 0, 2}, g_only, mixed_games, 3, &through) == 'G');
+    assert(through == 2 && mixed_games[1].index == 8);
     assert(xbox_install_path_valid("Data/Map 01.bin"));
     assert(!xbox_install_path_valid("Data/../default.xbe"));
     assert(!xbox_install_path_valid("Data\\default.xbe"));

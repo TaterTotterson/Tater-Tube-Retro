@@ -70,6 +70,7 @@ class ArcadeSmoke(unittest.TestCase):
                 "-Ixbox", "-Ixbox360", "-isystem", str(BEARSSL / "inc"),
                 "-isystem", str(BEARSSL / "src"),
                 "xbox360/tests/arcade.c", "xbox360/god.c", "xbox360/paused_cache.c",
+                "xbox360/salvia.c", "xbox360/emulators.c",
                 "xbox/catalog.c", "xbox/http.c",
                 *map(str, sources), *flags, "-o", str(executable),
             ], cwd=ROOT, check=True)
@@ -82,7 +83,7 @@ class ArcadeSmoke(unittest.TestCase):
                 finally:
                     server.shutdown()
                     thread.join()
-        self.assertEqual(calls, [0, 0, BLOCK, 0, BLOCK])
+            self.assertEqual(calls, [0, 0, BLOCK, 0, BLOCK, 0, BLOCK])
 
 
 if __name__ == "__main__":

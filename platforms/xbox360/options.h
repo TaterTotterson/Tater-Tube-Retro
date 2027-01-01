@@ -10,7 +10,7 @@ enum {
 };
 
 typedef struct {
-    unsigned color, sound, hidden, display;
+    unsigned color, sound, hidden, display, install_drive; // 0 = Auto; 1-4 = HDD/USB 0-2
     bool ftp_enabled, guide_enabled;
 } Options;
 
@@ -22,5 +22,6 @@ extern const char *const option_displays[DISPLAY_COUNT];
 void options_load(Options *options, const char *path);
 bool options_save(const Options *options, const char *path);
 bool options_set_guide(bool enabled, const char *path);
+bool options_set_install_drive(unsigned drive, const char *path);
 
 #endif

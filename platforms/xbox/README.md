@@ -200,8 +200,9 @@ driver when needed.
   shortcuts found in **Games** on E:, F: and G:. Press **X** to refresh.
 * Game Center shows systems that have games you can play with the installed
   emulators. Press **X** to pick up changes to your server library.
-* Downloads stay in **roms**. The cache retains up to 48 games or 128 MiB,
-  evicting least recently used downloads. Saves and manually installed files
+* Downloads stay in **roms**. The cache tracks up to 48 games. If its index is
+  full, it removes its least recently played ROM. When the drive needs space,
+  ROMs and Xbox installs on that drive share the same age order. Saves and manually installed files
   are kept separately. Tater keeps one downloaded disc (up to 1 GiB) and
   one arcade set in their own cache folders. Leave space for downloads.
 
@@ -218,10 +219,13 @@ skipped with a notice. Keep the Xbox on a trusted network and use your own game 
    and launches the game when it finishes. Select the same title to resume
    an interrupted install. **Installed** games can launch from the hard drive.
 
-Retro installs on E:, F: or G: when a drive has enough free space. When it
-needs more room, it clears older paused Retro downloads on that drive first,
-then removes completed Retro installs in order of when they were last played,
-oldest first. It stops as soon as the new game fits. Game saves and
+In **Settings → Install Drive**, choose **Automatic**, **E:**, **F:** or **G:**.
+Automatic picks a drive that can hold the game; a selected drive keeps new Xbox
+installs on that partition. When space is short, Retro clears older paused
+downloads first, then its least recently played games and ROMs **on the drive
+receiving the download**. ROMs remain in Retro's own folder, so they can only
+free space on the partition that holds Retro. Cleanup never jumps to another
+partition to make room for one install. Game saves and
 games you installed yourself live outside this cache. A game can take more
 than 4 GB total as long as its individual files fit FATX.
 

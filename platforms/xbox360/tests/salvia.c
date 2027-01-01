@@ -1,9 +1,23 @@
 #include "salvia.h"
+#include "managed_space.h"
 
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
+
+static const GodDrive app_drive = {".", NULL, "Retro"};
+bool managed_game_add(ManagedGame **list, size_t *count, const ManagedGame *game)
+{
+    ManagedGame *grown = realloc(*list, (*count + 1) * sizeof(**list));
+    if (!grown) return false;
+    *list = grown;
+    (*list)[(*count)++] = *game;
+    return true;
+}
+const GodDrive *managed_app_drive(void) { return &app_drive; }
 
 bool token_valid(const char *value) { return strlen(value) == 64; }
 bool request(Response *r, const char *address, const char *token, const char *path,
@@ -73,6 +87,19 @@ int main(void)
     assert(!salvia_prepare(&server, &response, &rom, 1, NULL, data));
     assert(strstr(data, "Bugs Bunny Crazy Castle_ The (USA).nes"));
     assert(salvia_cached(&rom, 1));
+    const char *rom_folder = "./salvia/roms/snes/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    char foreign[256];
+    snprintf(foreign, sizeof(foreign), "%s/user-save.srm", rom_folder);
+    FILE *save = fopen(foreign, "wb");
+    assert(save && fputs("keep", save) >= 0 && !fclose(save));
+    ManagedGame *found = NULL;
+    size_t found_count = 0;
+    assert(salvia_managed_collect(&app_drive, NULL, 4096, &found, &found_count));
+    assert(found_count == 2);
+    assert(salvia_managed_remove(&found[0]));
+    assert(!access(foreign, F_OK));
+    assert(access("./salvia/roms/snes/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Sample.sfc", F_OK));
+    free(found);
     puts("Salvia ROM install and launch data passed");
 #endif
     return 0;

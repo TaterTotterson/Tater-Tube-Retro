@@ -207,7 +207,10 @@ recently played; it cannot report live play time after the game takes over.
 Game Storage** to see usage, change the limit, or clear downloads. Auto uses up
 to half the drive, capped at **128 GB**. When space runs low, Retro removes the
 least recently played downloads first. Your saves and the originals on the
-server stay in place. The console guides explain Xbox storage separately.
+server stay in place. On Xbox and Xbox 360, **Settings → Install Drive** lets
+you choose where native games install. Cleanup stays on the drive receiving
+the download; see the [Xbox](platforms/xbox/README.md#download--play-xbox-games)
+and [Xbox 360](platforms/xbox360/README.md#install-drive) guides.
 
 **Switching devices** — On devices with **Sync saves**, save in the game, exit
 normally, and wait for **Syncing saves** to finish. Save states need identical

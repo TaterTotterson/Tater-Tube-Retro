@@ -1,6 +1,7 @@
 {
   "version": "2.2.1",
   "notes": [
+    "Original Xbox and Xbox 360 now let you choose a native-game install drive. When space is short, Retro clears older paused downloads and then least recently played Retro games or ROMs on that same drive; saves and user-installed files are preserved.",
     "Switch GitHub updates now verify the complete release package and refresh enabled Game Activity, Boot Logo, and Boot to Retro support without asking users to toggle them again. The Switch app also has a pixel-art homebrew icon.",
     "Xbox 360 adds a Tater Guide switch at the bottom of Settings. Existing Guide users keep it enabled, new installs start with it off, and GitHub updates refresh the plugin while preserving the setting.",
     "Original Xbox Live Game Reporting remains optional and updates its installed extension automatically when Retro updates."

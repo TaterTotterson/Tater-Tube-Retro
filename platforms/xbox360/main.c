@@ -45,7 +45,7 @@ enum { PAGE_LIMIT = 12, ART_SETTLE_MS = 400, ART_TIMEOUT_MS = 750 };
 enum { FAST_PAGE_UP = 1u << 16, FAST_PAGE_DOWN = 1u << 17, TRIGGER_THRESHOLD = 96 };
 typedef enum {
     MENU_HOME, MENU_TUBE, MENU_SETTINGS, MENU_PAIR, MENU_FEATURES, MENU_COLORS,
-    MENU_SOUNDS, MENU_DISPLAY, MENU_FTP, MENU_UPDATES, MENU_CONTROLS,
+    MENU_SOUNDS, MENU_DISPLAY, MENU_INSTALL_DRIVE, MENU_FTP, MENU_UPDATES, MENU_CONTROLS,
     MENU_FORGET_SERVER, MENU_UPDATE_CONFIRM
 } Menu;
 typedef enum { EDIT_NONE, EDIT_ADDRESS, EDIT_PIN, EDIT_SEARCH } Edit;
@@ -111,6 +111,8 @@ static const Row settings_rows[] = {
     {.title = "Highlight Color", .action = THEME, .detail = "Choose a menu accent color."},
     {.title = "Menu Sounds", .action = SOUNDS, .detail = "Choose a sound pack or turn sounds off."},
     {.title = "Display", .action = DISPLAY_SETTINGS, .detail = "Choose 720p or the console's output mode."},
+    {.title = "Install Drive", .action = INSTALL_DRIVE_SETTINGS,
+     .detail = "Choose where games install and where older games are cleared."},
     {.title = "Controls", .action = INFO, .detail = "See the Xbox 360 controls."},
     {.title = "Tater Guide", .action = TATER_GUIDE_TOGGLE,
      .detail = "Show Retro menus in Guide and report games while they run."},
@@ -505,6 +507,7 @@ static const char *option_heading(void)
     case MENU_COLORS: return "Highlight Color";
     case MENU_SOUNDS: return "Menu Sounds";
     case MENU_DISPLAY: return "Display";
+    case MENU_INSTALL_DRIVE: return "Install Drive";
     case MENU_FTP: return "FTP File Transfer";
     case MENU_UPDATES: return "Software Update";
     case MENU_CONTROLS: return "Controls";
@@ -529,6 +532,8 @@ static void fill_options(void)
             case THEME: option_rows[i].detail = option_colors[options.color]; break;
             case SOUNDS: option_rows[i].detail = option_sounds[options.sound]; break;
             case DISPLAY_SETTINGS: option_rows[i].detail = option_displays[options.display]; break;
+            case INSTALL_DRIVE_SETTINGS: option_rows[i].detail = options.install_drive ?
+                god_drives[options.install_drive - 1].label : "Automatic"; break;
             case TATER_GUIDE_TOGGLE: option_rows[i].detail = options.guide_enabled ? "On" : "Off"; break;
             default: break;
             }
@@ -549,6 +554,13 @@ static void fill_options(void)
     case MENU_DISPLAY:
         for (unsigned i = 0; i < DISPLAY_COUNT; ++i)
             option_row(option_displays[i], DISPLAY_SELECT, options.display == i ? "Selected" : "", i);
+        break;
+    case MENU_INSTALL_DRIVE:
+        option_row("Automatic", INSTALL_DRIVE_SELECT,
+                   options.install_drive == 0 ? "Selected" : "", 0);
+        for (unsigned i = 0; i < GOD_DRIVE_COUNT; ++i)
+            option_row(god_drives[i].label, INSTALL_DRIVE_SELECT,
+                       options.install_drive == i + 1 ? "Selected" : "", i + 1);
         break;
     case MENU_FTP:
         option_row(options.ftp_enabled ? "Disable FTP" : "Enable FTP", FTP_TOGGLE, ftp_status, 0);
@@ -833,6 +845,7 @@ static void launch_rom(Row *row)
     menu_sound_stop();
     show_game_launch(row->title, "ROM", "Starting emulator...");
     close_display();
+    salvia_mark_played(launch_data);
     xsdk_launch(salvia_executable(), launch_data, strlen(launch_data) + 1);
     if (open_display())
         message("Salvia could not start this ROM.");
@@ -2261,6 +2274,7 @@ static void browse_input(uint32_t pressed)
                 menu_sound_stop();
                 show_game_launch(item->title, "ROM", "Starting emulator...");
                 close_display();
+                salvia_mark_played(item->metadata);
                 xsdk_launch(salvia_executable(), item->metadata, strlen(item->metadata) + 1);
                 if (open_display()) message("Salvia could not start this ROM.");
             } else launch_game(item->metadata, item->title);
@@ -2272,6 +2286,7 @@ static void browse_input(uint32_t pressed)
                     menu_sound_stop();
                     show_game_launch(row->title, "ROM", "Starting emulator...");
                     close_display();
+                    salvia_mark_played(row->link);
                     xsdk_launch(executable, row->link, strlen(row->link) + 1);
                     if (open_display()) message("Salvia could not start this ROM.");
                 }
@@ -2429,6 +2444,7 @@ static void menu_input(uint32_t pressed)
                 case THEME: menu = MENU_COLORS; break;
                 case SOUNDS: menu = MENU_SOUNDS; break;
                 case DISPLAY_SETTINGS: menu = MENU_DISPLAY; break;
+                case INSTALL_DRIVE_SETTINGS: menu = MENU_INSTALL_DRIVE; break;
                 case INFO: menu = MENU_CONTROLS; break;
                 case TATER_GUIDE_TOGGLE: {
                     bool previous = options.guide_enabled;
@@ -2501,6 +2517,12 @@ static void menu_input(uint32_t pressed)
                         save_options();
                     }
                 }
+                break;
+            case INSTALL_DRIVE_SELECT:
+                if (options_set_install_drive(row->number, OPTIONS_PATH))
+                    options.install_drive = row->number;
+                else
+                    message("Could not save the install drive setting.");
                 break;
             case FTP_TOGGLE:
                 options.ftp_enabled = !options.ftp_enabled;
@@ -2686,6 +2708,7 @@ static void launch_guide_game(char *request)
             message("Install Salvia in Retro/salvia to play ROMs.");
             return;
         }
+        salvia_mark_played(path);
         xsdk_launch(executable, path, strlen(path) + 1);
         if (open_display()) message("Salvia could not start this ROM.");
     } else if ((kind == 'G' || kind == 'A' || kind == 'I') &&

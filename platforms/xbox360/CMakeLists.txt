@@ -77,7 +77,7 @@ add_custom_command(OUTPUT "${MENU_SOUNDS}"
     DEPENDS "${REPO_ROOT}/scripts/xbox360-menu-sounds.py" ${MENU_WAVS}
     VERBATIM)
 
-add_executable(default main.c ota.c ui.c client.c god.c god_launch.c xna_launch.c arcade_install.c paused_cache.c activity_probe_load.c app_presence.c content_library.c guide_library.c emulators.c salvia.c avi.c playback.c blit.c image.c
+add_executable(default main.c ota.c ui.c client.c god.c god_launch.c xna_launch.c arcade_install.c paused_cache.c managed_space.c activity_probe_load.c app_presence.c content_library.c guide_library.c emulators.c salvia.c avi.c playback.c blit.c image.c
     options.c ftp.c ftp_files.c menu_sound.c file_ops.c "${MENU_SOUNDS}"
     ../xbox/http.c ../xbox/catalog.c ../xbox/offline.c ../xbox/voice.c "${UI_ASSETS}" "${UI_ICONS}")
 set_target_properties(default PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)

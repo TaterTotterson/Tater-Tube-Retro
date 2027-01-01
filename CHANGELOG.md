@@ -2,6 +2,11 @@
 
 ## 2.2.1 — January 1, 2027
 
+- **Game storage:** Original Xbox and Xbox 360 now offer an Install Drive
+  setting for native games. Automatic mode remains the default. When a game
+  needs space, Retro clears older paused downloads, then its least recently
+  played games and ROMs on the destination drive only. ROMs stored beside the
+  app can free space on that partition; saves and user-installed files stay.
 - **Xbox 360:** Settings now has a Tater Guide switch. New installs start with
   it Off; existing Guide users keep it On. GitHub updates continue to refresh
   the bundled Guide plugin while preserving that choice. Turning the Guide Off

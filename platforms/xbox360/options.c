@@ -45,6 +45,16 @@ void options_load(Options *options, const char *path)
             options->guide_enabled = state == '1';
         fclose(file);
     }
+    char drive_path[128];
+    size = snprintf(drive_path, sizeof(drive_path), "%s.drive", path);
+    if (size < 0 || (size_t)size >= sizeof(drive_path)) return;
+    file = fopen(drive_path, "rb");
+    if (file) {
+        int drive = fgetc(file), end = fgetc(file);
+        if (drive >= '0' && drive <= '4' && end == '\n' && fgetc(file) == EOF)
+            options->install_drive = (unsigned)(drive - '0');
+        fclose(file);
+    }
 }
 
 bool options_save(const Options *options, const char *path)
@@ -77,6 +87,23 @@ bool options_set_guide(bool enabled, const char *path)
     bool wrote = fputc(enabled ? '1' : '0', file) != EOF && fputc('\n', file) != EOF;
     bool closed = fclose(file) == 0;
     if (wrote && closed && !rename(staging, guide_path)) return true;
+    remove(staging);
+    return false;
+}
+
+bool options_set_install_drive(unsigned drive, const char *path)
+{
+    if (drive > 4) return false;
+    char drive_path[128], staging[128];
+    int size = snprintf(drive_path, sizeof(drive_path), "%s.drive", path);
+    if (size < 0 || (size_t)size >= sizeof(drive_path)) return false;
+    size = snprintf(staging, sizeof(staging), "%s.part", drive_path);
+    if (size < 0 || (size_t)size >= sizeof(staging)) return false;
+    FILE *file = fopen(staging, "wb");
+    if (!file) return false;
+    bool wrote = fputc('0' + (int)drive, file) != EOF && fputc('\n', file) != EOF;
+    bool closed = fclose(file) == 0;
+    if (wrote && closed && !rename(staging, drive_path)) return true;
     remove(staging);
     return false;
 }

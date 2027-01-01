@@ -35,6 +35,7 @@ static int fixture_statvfs(const char *path, struct statvfs *disk)
 
 #define statvfs(path, info) fixture_statvfs(path, info)
 #include "../god.c"
+#include "../managed_space.c"
 #undef statvfs
 
 static Response response;
@@ -235,6 +236,14 @@ int main(int argc, char **argv)
     free(install);
     assert(file_bytes(older) == 0xb000 && file_bytes(current) == 0xb000);
     assert(file_bytes(foreign) > 0 && file_bytes(save) > 0);
+    assert(!mkdir("game:", 0700));
+    FILE *drive_choice = fopen("game:/retro360-options.cfg.drive", "wb");
+    assert(drive_choice && fputs("2\n", drive_choice) >= 0 && !fclose(drive_choice));
+    assert(mkdirs("./usb0"));
+    assert(!god_install(&server, &response, ids[5], false, NULL, progress, &destination, package));
+    assert(!strcmp(destination, "USB 0") && !strncmp(package, "./usb0/", 7));
+    assert(!god_install(&server, &response, ids[0], true, NULL, progress, NULL, package));
+    assert(!strcmp(package, older));
     puts("Xbox 360 install, USB fallback and resume, detached drive, and eviction passed");
     return 0;
 }

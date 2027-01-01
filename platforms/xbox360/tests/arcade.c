@@ -29,6 +29,7 @@ static int fixture_statvfs(const char *path, struct statvfs *disk)
 
 #define statvfs(path, info) fixture_statvfs(path, info)
 #include "../arcade_install.c"
+#include "../managed_space.c"
 #undef statvfs
 
 static bool progress(uint64_t received, uint64_t total)
@@ -61,7 +62,9 @@ int main(int argc, char **argv)
     assert(access(final, F_OK));
 
     pause_at = 0;
-    assert(!arcade_install(&server, &response, id, false, NULL, progress, &destination, package));
+    error = arcade_install(&server, &response, id, false, NULL, progress, &destination, package);
+    if (error) fprintf(stderr, "Arcade resume: %s\n", error);
+    assert(!error);
     assert(!strcmp(destination, "Internal hard drive") && !strcmp(package, final));
     assert(!stat(final, &info) && info.st_size == (1u << 20) + 123);
     assert(access(stage, F_OK));
@@ -91,6 +94,14 @@ int main(int argc, char **argv)
         fprintf(stderr, "arcade reclaim failed: %s\n", error);
     assert(!error);
     assert(!strcmp(package, final) && absent(paused.cache));
+    assert(!mkdir("game:", 0700));
+    FILE *drive_choice = fopen("game:/retro360-options.cfg.drive", "wb");
+    assert(drive_choice && fputs("2\n", drive_choice) >= 0 && !fclose(drive_choice));
+    assert(!mkdir("./usb0", 0700));
+    assert(!arcade_install(&server, &response, id, false, NULL, progress, &destination, package));
+    assert(!strcmp(destination, "USB 0") && !strncmp(package, "./usb0/", 7));
+    assert(!arcade_install(&server, &response, id, true, NULL, progress, &destination, package));
+    assert(!strcmp(package, final));
     puts("Arcade package verified, resumed, and installed");
     return 0;
 }

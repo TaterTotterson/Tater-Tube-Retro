@@ -3,6 +3,8 @@
 #include "emulators.h"
 #include "http.h"
 #include "presence.h"
+#include "xbox_install.h"
+#include "bundles.h"
 
 #include <SDL.h>
 #include <errno.h>
@@ -370,6 +372,8 @@ const char *launch_rom(const Game *game, const char *system, const char *id)
         memcpy(data.rom, name, length - 4);
         data.rom[length - 4] = 0;
     }
+    xbox_rom_played(game->path);
+    xbox_bundle_played(game->path);
     xbox_presence_launch(id, game->title, system, launch_path, game->path);
     draw_game_launch(game->title, "ROM", "Starting emulator...");
     xport_launch(launch_path, target_title, &data);

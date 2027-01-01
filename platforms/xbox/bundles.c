@@ -1,13 +1,17 @@
 #include "bundles.h"
 #include "storage.h"
+#include "xbox_install.h"
+#include "offline.h"
+#include "file_age.h"
 
 #include <SDL.h>
 #include <ctype.h>
 #include <string.h>
+#ifdef HOST
+#include <sys/stat.h>
+#endif
 #ifndef HOST
 #include <windows.h>
-#else
-#include <sys/stat.h>
 #endif
 
 #define DISC_DIR "roms/disc"
@@ -187,6 +191,75 @@ static void clear_bundle(bool arcade)
     }
 }
 
+static uint64_t allocated_file(const char *relative, uint64_t cluster, uint64_t *age)
+{
+    char path[PATH_SIZE];
+    uint64_t size, modified;
+    if (!local_path(path, relative) || !xbox_file_info(path, &size, &modified))
+        return 0;
+    if (age) *age = modified;
+    return (size + cluster - 1) / cluster * cluster;
+}
+
+bool xbox_bundle_candidate(bool arcade, char drive, uint64_t cluster,
+                           XboxInstallCandidate *candidate)
+{
+    if (!cluster || !candidate) return false;
+    const char *index_path = arcade ? FBL_INDEX : DISC_INDEX;
+    FILE *index = open_local(index_path, "rb");
+    if (!index) return false;
+    char name[45];
+    bool valid = fgets(name, sizeof(name), index) != NULL && fgetc(index) != EOF;
+    fclose(index);
+    if (!valid) return false;
+    name[strcspn(name, "\r\n")] = 0;
+    if (arcade ? !valid_arcade_name(name) : !valid_disc_name(name)) return false;
+    char primary[100];
+    snprintf(primary, sizeof(primary), "%s/%s", arcade ? FBL_DIR : DISC_DIR, name);
+    static OfflineList selected;
+    if (offline_load(APP_FILE("offline-selections.bin"), &selected))
+        for (unsigned i = 0; i < selected.count; ++i)
+            if (selected.items[i].type == 'R' && offline_chosen(&selected.items[i]) &&
+                !strcmp(selected.items[i].metadata, primary)) return false;
+    uint64_t age = 0;
+    uint64_t bytes = allocated_file(primary, cluster, &age);
+    if (!bytes) return false;
+    bytes += allocated_file(index_path, cluster, NULL);
+    if (!arcade) {
+        bytes += allocated_file(DISC_DIR "/original.cue", cluster, NULL);
+        static const char *const extensions[] = {"bin", "wav", "iso", "mp3"};
+        for (unsigned i = 1; i <= MAX_DISC_TRACKS; ++i)
+            for (unsigned j = 0; j < sizeof(extensions) / sizeof(*extensions); ++j) {
+                char track[100];
+                snprintf(track, sizeof(track), DISC_DIR "/track-%02u.%s", i, extensions[j]);
+                bytes += allocated_file(track, cluster, NULL);
+            }
+    }
+    *candidate = (XboxInstallCandidate){drive, bytes, age,
+        arcade ? XBOX_ARCADE_INDEX_FLAG : XBOX_DISC_INDEX_FLAG, false};
+    return true;
+}
+
+bool xbox_bundle_remove(bool arcade)
+{
+    const char *index_path = arcade ? FBL_INDEX : DISC_INDEX;
+    FILE *index = open_local(index_path, "rb");
+    if (!index) return false;
+    fclose(index);
+    clear_bundle(arcade);
+    index = open_local(index_path, "rb");
+    if (index) fclose(index);
+    return index == NULL;
+}
+
+void xbox_bundle_played(const char *relative)
+{
+    if (strncmp(relative, DISC_DIR "/", strlen(DISC_DIR) + 1) &&
+        strncmp(relative, FBL_DIR "/", strlen(FBL_DIR) + 1)) return;
+    char path[PATH_SIZE];
+    if (local_path(path, relative)) xbox_file_touch(path);
+}
+
 static bool index_matches(const char *path, const Download *rom)
 {
     FILE *index = open_local(path, "rb");
@@ -228,7 +301,7 @@ static bool save_index(const char *path, const Download *rom, bool complete)
     return fclose(index) == 0 && ok;
 }
 
-static bool disk_room(const char *relative, unsigned bytes)
+static bool disk_room(const char *relative, uint64_t bytes)
 {
 #ifndef HOST
     char path[PATH_SIZE];
@@ -268,10 +341,10 @@ const char *prepare_game_bundle(const Download *rom, Game *game, GameTransfer tr
         return NULL;
 
     clear_bundle(arcade);
-    unsigned total = rom->size;
+    uint64_t total = rom->size;
     for (unsigned i = 0; i < rom->track_count; ++i)
         total += rom->tracks[i].size;
-    if (!disk_room(dir, total))
+    if (!xbox_make_offline_space(total) || !disk_room(dir, total))
         return "There is not enough free space for this game.";
     // Record the arcade filename before transfer so a retry can remove
     // an interrupted download. The entry becomes reusable only on success.

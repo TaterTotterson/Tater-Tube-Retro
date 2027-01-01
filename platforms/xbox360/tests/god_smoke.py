@@ -76,6 +76,7 @@ class InstallSmoke(unittest.TestCase):
                 "cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-DHOST", "-DTATER_MEDIA_ONLY",
                 "-Ixbox", "-Ixbox360", "-isystem", str(BEARSSL / "inc"), "-isystem", str(BEARSSL / "src"),
                 "xbox360/tests/god.c", "xbox360/arcade_install.c", "xbox360/paused_cache.c",
+                "xbox360/salvia.c", "xbox360/emulators.c",
                 "xbox/catalog.c", "xbox/http.c", *map(str, sources), *flags, "-o", str(test),
             ], cwd=ROOT, check=True)
             with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:

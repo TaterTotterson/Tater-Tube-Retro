@@ -1,6 +1,10 @@
 #include "arcade_install.h"
 #include "god_storage.h"
 #include "paused_cache.h"
+#include "managed_space.h"
+#ifndef HOST
+#include "offline.h"
+#endif
 
 #include <bearssl_hash.h>
 #include <dirent.h>
@@ -14,6 +18,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#include <utime.h>
 #ifndef HOST
 #include <xsdk/kernel.h>
 #endif
@@ -324,6 +329,93 @@ static bool write_record(const ArcadeTarget *target, const ArcadeManifest *game)
     return false;
 }
 
+bool arcade_managed_collect(const GodDrive *drive, const char *exclude, uint64_t block,
+                            ManagedGame **list, size_t *count)
+{
+    char root[128];
+    snprintf(root, sizeof(root), "%s" GOD_CACHE "/Arcade", drive->root);
+    DIR *titles = opendir(root);
+    if (!titles) return errno == ENOENT;
+    bool ok = true;
+    struct dirent *title;
+    while (ok && (title = readdir(titles))) {
+        if (strlen(title->d_name) != 8 || strspn(title->d_name, "0123456789abcdefABCDEF") != 8)
+            continue;
+        char directory[192];
+        snprintf(directory, sizeof(directory), "%s/%s", root, title->d_name);
+        DIR *packages = opendir(directory);
+        if (!packages) continue;
+        struct dirent *entry;
+        while (ok && (entry = readdir(packages))) {
+            size_t length = strlen(entry->d_name);
+            if (length < 8 || length >= sizeof(((ArcadeManifest *)0)->name) ||
+                strspn(entry->d_name, "0123456789abcdefABCDEF") != length) continue;
+            ArcadeManifest manifest = {0};
+            strcpy(manifest.title, title->d_name);
+            strcpy(manifest.name, entry->d_name);
+            ArcadeTarget target;
+            paths(&target, drive, &manifest);
+            if (exclude && !strcmp(exclude, target.cache)) continue;
+            ArcadeRecord record;
+            FILE *file = fopen(target.record, "rb");
+            if (!file) continue;
+            bool valid = fread(&record, sizeof(record), 1, file) == 1 && fgetc(file) == EOF;
+            fclose(file);
+            if (!valid) continue;
+            if (strcmp(record.game.title, manifest.title) ||
+                strcmp(record.game.name, manifest.name)) continue;
+            manifest = record.game;
+            bool stale = false;
+            if (!manifest_valid(&manifest) || !record_matches(&target, &manifest, &stale) ||
+                !installed(&target, &manifest)) continue;
+#ifndef HOST
+            static OfflineList selected;
+            bool pinned = false;
+            if (offline_load("game:/offline-selections.bin", &selected))
+                for (unsigned i = 0; i < selected.count; ++i)
+                    if (offline_chosen(&selected.items[i]) && selected.items[i].complete &&
+                        !strcmp(selected.items[i].metadata, target.final)) { pinned = true; break; }
+            if (pinned) continue;
+#endif
+            struct stat st;
+            if (stat(target.record, &st)) continue;
+            uint64_t size = (manifest.size + block - 1) / block * block + block;
+            ManagedGame game = {.drive = drive, .kind = MANAGED_ARCADE, .bytes = size,
+                                .age = st.st_mtime > 0 ? (uint64_t)st.st_mtime * 1000 : 0};
+            strcpy(game.key.package.title, manifest.title);
+            strcpy(game.key.package.name, manifest.name);
+            ok = managed_game_add(list, count, &game);
+        }
+        closedir(packages);
+    }
+    closedir(titles);
+    return ok;
+}
+
+bool arcade_managed_remove(const ManagedGame *game)
+{
+    if (!game || game->kind != MANAGED_ARCADE || !game->drive) return false;
+    ArcadeManifest manifest = {0};
+    strcpy(manifest.title, game->key.package.title);
+    strcpy(manifest.name, game->key.package.name);
+    ArcadeTarget target;
+    paths(&target, game->drive, &manifest);
+    ArcadeRecord record;
+    FILE *file = fopen(target.record, "rb");
+    if (!file) return false;
+    bool valid = fread(&record, sizeof(record), 1, file) == 1 && fgetc(file) == EOF;
+    fclose(file);
+    bool stale = false;
+    if (!valid || strcmp(record.game.title, manifest.title) ||
+        strcmp(record.game.name, manifest.name) || !manifest_valid(&record.game) ||
+        !record_matches(&target, &record.game, &stale) || !installed(&target, &record.game))
+        return false;
+    if (unlink(target.final) || unlink(target.record)) return false;
+    (void)rmdir(target.cache);
+    (void)rmdir(target.folder);
+    return true;
+}
+
 typedef struct {
     ArcadeTarget target;
     ArcadeManifest game;
@@ -484,34 +576,6 @@ bool arcade_paused_remove(const GodDrive *drive, const PausedInstall *entry, uin
     return discard_paused_arcade(&paused, block);
 }
 
-static bool reclaim_paused_arcade(const ArcadeTarget *target)
-{
-    struct statvfs disk;
-    if (statvfs(target->drive->root, &disk) || !disk.f_frsize)
-        return false;
-    uint64_t available = (uint64_t)disk.f_bavail * disk.f_frsize;
-    if (available >= target->need)
-        return true;
-    PausedInstall *candidates;
-    size_t count;
-    if (!paused_cache_list(target->drive, target->cache, disk.f_frsize, &candidates, &count))
-        return false;
-    uint64_t potential = available;
-    for (size_t i = 0; i < count && potential < target->need; ++i)
-        potential += candidates[i].bytes;
-    bool enough = potential >= target->need;
-    for (size_t i = 0; enough && i < count && available < target->need; ++i) {
-        if (!paused_cache_remove(target->drive, &candidates[i], disk.f_frsize) ||
-            statvfs(target->drive->root, &disk)) {
-            enough = false;
-            break;
-        }
-        available = (uint64_t)disk.f_bavail * disk.f_frsize;
-    }
-    free(candidates);
-    return enough && available >= target->need;
-}
-
 static bool verify_block(Response *response, size_t size)
 {
     static const char digits[] = "0123456789abcdef";
@@ -601,10 +665,20 @@ const char *arcade_install(const Server *server, Response *response, const char 
 
     ArcadeTarget targets[GOD_DRIVE_COUNT];
     unsigned count = 0;
+    const GodDrive *preferred = managed_selected_drive();
     for (unsigned i = 0; i < GOD_DRIVE_COUNT; ++i) {
+        if (preferred && &god_drives[i] != preferred && !play_existing) continue;
         ArcadeTarget target;
         paths(&target, &god_drives[i], &game);
         if (installed(&target, &game)) {
+            bool stale = false;
+            if (record_matches(&target, &game, &stale)) (void)utime(target.record, NULL);
+            else {
+                struct stat old_cache;
+                if (stat(target.cache, &old_cache) == 0 && S_ISDIR(old_cache.st_mode) &&
+                    absent(target.stage) && absent(target.record))
+                    (void)write_record(&target, &game);
+            }
             strcpy(package, target.final);
             return NULL;
         }
@@ -631,25 +705,19 @@ const char *arcade_install(const Server *server, Response *response, const char 
         return "Reconnect the Arcade game's drive, or select Download & Install again.";
     if (!count)
         return "No writable HDD or USB drive is available for this Arcade game.";
+    ManagedTarget plan[GOD_DRIVE_COUNT];
+    unsigned planned = 0;
+    for (unsigned pass = 0; pass < 2; ++pass)
+        for (unsigned i = 0; i < count; ++i)
+            if (!!targets[i].resume == (pass == 0))
+                plan[planned++] = (ManagedTarget){targets[i].drive, targets[i].need};
+    const GodDrive *drive = NULL;
+    const char *space_error = managed_make_space(plan, planned, targets[0].cache, &drive);
+    if (space_error) return space_error;
     ArcadeTarget *chosen = NULL;
-    for (unsigned i = 0; i < count; ++i) {
-        ArcadeTarget *candidate = &targets[i];
-        if (candidate->available < candidate->need)
-            continue;
-        if (!chosen || (candidate->resume && !chosen->resume) ||
-            (candidate->resume == chosen->resume && candidate->drive == god_drives))
-            chosen = candidate;
-    }
-    if (!chosen) {
-        for (unsigned i = 0; i < count; ++i) {
-            if (reclaim_paused_arcade(&targets[i])) {
-                chosen = &targets[i];
-                break;
-            }
-        }
-    }
-    if (!chosen)
-        return "There is not enough space for this Arcade game on HDD or USB.";
+    for (unsigned i = 0; i < count; ++i)
+        if (targets[i].drive == drive) { chosen = &targets[i]; break; }
+    if (!chosen) return "Could not select the Arcade install drive.";
     if (destination)
         *destination = chosen->drive->label;
     if (!mkdir_tree(chosen->cache) || !mkdir_tree(chosen->folder))
@@ -663,7 +731,8 @@ const char *arcade_install(const Server *server, Response *response, const char 
         return error;
     if (!absent(chosen->final) || rename(chosen->stage, chosen->final))
         return "Could not publish the Arcade package. Select it again to retry.";
-    (void)unlink(chosen->record);
+    // Keep the verified record so only Retro-installed Arcade games can enter
+    // the shared oldest-played cleanup list.
     strcpy(package, chosen->final);
     return NULL;
 }

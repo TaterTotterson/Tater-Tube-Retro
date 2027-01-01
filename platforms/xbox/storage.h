@@ -17,7 +17,7 @@ typedef struct {
     char address[24], token[65];
     unsigned color, sound, hidden;
     bool setup, ftp_disabled;
-    unsigned display;
+    unsigned display, install_drive; // 0 = Auto, 1/2/3 = E:/F:/G:
 } Settings;
 extern Settings prefs;
 bool save_settings(void);
