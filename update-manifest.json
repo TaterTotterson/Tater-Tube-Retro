@@ -1,17 +1,18 @@
 {
-  "version": "v2.2.0",
-  "app_version": "2.2.0",
+  "version": "v2.2.1",
+  "app_version": "2.2.1",
   "channel": "stable",
   "repo": "https://github.com/TaterTotterson/Tater-Tube-Retro",
   "manifest_url": "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/pi-stable/update-manifest.json",
-  "binary_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/v2.2.0/Tater-Tube-v2.2.0-linux-arm64.tar.gz",
-  "source_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/archive/refs/tags/v2.2.0.tar.gz",
+  "binary_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/releases/download/v2.2.1/Tater-Tube-v2.2.1-linux-arm64.tar.gz",
+  "source_archive": "https://github.com/TaterTotterson/Tater-Tube-Retro/archive/refs/tags/v2.2.1.tar.gz",
   "notes": [
-    "Nintendo Switch joins Retro with movies, TV, music, Tater's Picks, Switch game and ROM installs, and Settings toggles for Game Activity, HOME replacement, and the boot logo. The Switch ZIP includes selected RetroArch cores.",
-    "Every device adds Sync Offline for selected movies, episodes, and games. Offline Library shows what is stored on the device; watch and play history sync after reconnecting.",
-    "Game launches show cover art, title, and progress across Pi, handheld, Steam Deck, Linux, Xbox, Xbox 360, and Switch.",
-    "Original Xbox puts Xbox Games first in Game Center and adds optional Live Game Reporting through Xbox Debug Monitor. Switch improves HOME handoffs, online and offline series and season artwork, offline video playback, Stream playback, and Over The Air audio sync."
+    "Original Xbox menu lists now use the same alternating dark row pattern as the Xbox 360 and Switch apps. Both Xbox consoles now show the same Sync selected and Clear offline data hints as the other devices.",
+    "Original Xbox and Xbox 360 now let you choose a native-game install drive. When space is short, Retro clears older paused downloads and then least recently played Retro games or ROMs on that same drive; saves and user-installed files are preserved.",
+    "Switch GitHub updates now verify the complete release package and refresh enabled Game Activity, Boot Logo, and Boot to Retro support without asking users to toggle them again. The Switch app also has a pixel-art homebrew icon.",
+    "Xbox 360 adds a Tater Guide switch at the bottom of Settings. Existing Guide users keep it enabled, new installs start with it off, and GitHub updates refresh the plugin while preserving the setting.",
+    "Original Xbox Live Game Reporting remains optional and updates its installed extension automatically when Retro updates."
   ],
-  "binary_sha256": "c6de288e66660223ffeb21f7b91c2a9e03c18edfef07f5c2d158aae5f2c852d3",
-  "binary_bytes": 192819123
+  "binary_sha256": "426dceab79ce94791d4853177ea33dc559cb702059daafd26333c5c0ca8ecc0c",
+  "binary_bytes": 192820346
 }
