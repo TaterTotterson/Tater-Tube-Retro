@@ -499,10 +499,15 @@ static void button_cap(int x, int y, const char *button, unsigned background, un
     text(small, button, x + 7, y + 3, 17, foreground);
 }
 
+static void hint_at(int x, int y, const char *button, const char *label, int width)
+{
+    button_cap(x, y, button, ACCENT, BG);
+    text(small, label, x + 32, y + 3, width, INK);
+}
+
 static void hint(int x, const char *button, const char *label)
 {
-    button_cap(x, 416, button, ACCENT, BG);
-    text(small, label, x + 32, 419, 145, INK);
+    hint_at(x, 416, button, label, 145);
 }
 
 static int label_width(TTF_Font *font, const char *label)
@@ -943,17 +948,19 @@ void draw(void)
                 hint(307 + center_offset(), "Y", "Actions");
         } else if (page->action == AIR) {
             hint(187 + center_offset(), "X", "Refresh");
-        } else if (choosing_offline()) {
-            if (page->action == OFFLINE_SYNC)
-                hint(160, "X", "Clear");
-            hint(307 + center_offset(), "Y", "Sync");
         } else if (home && !(prefs.hidden & HIDE_GAMES))
             hint(195 + center_offset(), "X", "Games");
-        else if (count && rows[active].action == ROM)
+        else if (!choosing_offline() && count && rows[active].action == ROM)
             hint(187 + center_offset(), "Y", "Favorite");
         else if ((page->action >= XBOX_LIST && page->action <= PICKS) || page->action == STREAM_MENU)
             hint(187 + center_offset(), "X", "Refresh");
         hint(canvas_width - (page->action == FILE_BROWSER ? 126 : 219), "B", home ? "Settings" : "Back");
+        if (choosing_offline()) {
+            if (page->action == OFFLINE_SYNC)
+                hint_at(35, 445, "X", "Clear offline data", 200);
+            hint_at(page->action == OFFLINE_SYNC ? 323 : 35, 445,
+                    "Y", "Sync selected", 170);
+        }
     }
     if (*message)
         popup("Tater Tube Retro", message);

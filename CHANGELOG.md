@@ -3,8 +3,9 @@
 ## 2.2.1 — January 1, 2027
 
 - **Original Xbox:** Menu lists now use the same alternating dark row pattern
-  as the Xbox 360 and Switch apps. Offline Sync shows Y to Sync and X to Clear
-  in its button hints.
+  as the Xbox 360 and Switch apps. On both Xbox consoles, Offline Sync now
+  shows Y to Sync selected and X to Clear offline data, matching the other
+  devices.
 - **Game storage:** Original Xbox and Xbox 360 now offer an Install Drive
   setting for native games. Automatic mode remains the default. When a game
   needs space, Retro clears older paused downloads, then its least recently

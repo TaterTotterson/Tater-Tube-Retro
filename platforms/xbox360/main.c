@@ -196,6 +196,7 @@ static unsigned music_seconds, music_levels[TAPE_BANDS];
 
 static void push_page(Action action, const char *title, const char *path, const char *context, UiArt art);
 static bool regular_file(const char *path);
+static bool choosing_offline(void);
 
 static void message(const char *text)
 {
@@ -684,11 +685,13 @@ static bool draw_menu(bool dirty)
             view.action = page->action == FILE_ACTIONS ? "Launch" : "Actions";
         else if (row->action == LIVE)
             view.action = "Tune in";
-        view.shortcut = page->action == PICKS ? "Listen" :
+        view.shortcut = page->action == OFFLINE_SYNC ? "Clear offline data" :
+                        page->action == PICKS ? "Listen" :
                         page->action == FILE_BROWSER ? (file_clipboard[0] ? "Paste" : "Refresh") :
                         page->action == STREAM_FILES || page->action == FILE_ACTIONS ||
                         page->action == FILE_DELETE ? NULL : "Refresh";
-        view.extra = page->action == FILE_BROWSER && row && row->action == FILE_FOLDER
+        view.extra = choosing_offline() && page->action != OFFLINE_CLEAR ? "Sync selected" :
+                     page->action == FILE_BROWSER && row && row->action == FILE_FOLDER
                      ? "Folder Actions" : NULL;
         view.panel = (UiPanel){.title = row ? row->title : NULL, .detail = row ? row->detail : NULL,
                               .art = page->art};
