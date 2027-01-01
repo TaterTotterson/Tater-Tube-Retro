@@ -78,7 +78,7 @@ static OfflineList offline_items;
 static bool clear_offline_confirm;
 #define OFFLINE_INDEX APP_FILE("offline-selections.bin")
 #define OFFLINE_MEDIA APP_FILE("offline")
-static bool choosing_offline(void);
+bool choosing_offline(void);
 static void sync_offline(void);
 
 static const struct {
@@ -1433,7 +1433,7 @@ static bool transfer_game(const char *id, const char *version, unsigned size, co
     return ok;
 }
 
-static bool choosing_offline(void)
+bool choosing_offline(void)
 {
     for (int i = 0; i <= depth; ++i)
         if (stack[i].action == OFFLINE_SYNC) return true;

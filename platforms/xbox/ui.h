@@ -30,6 +30,7 @@ bool draw_startup_logo(void);
 int ui_width(void);
 void draw_display_preview(const char *mode, unsigned seconds);
 void draw(void);
+bool choosing_offline(void);
 void ui_set_update_available(bool available);
 bool prepare_launch(void);
 void prepare_game_handoff(void (*checkpoint)(const char *));

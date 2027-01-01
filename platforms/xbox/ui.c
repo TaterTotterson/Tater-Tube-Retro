@@ -943,6 +943,10 @@ void draw(void)
                 hint(307 + center_offset(), "Y", "Actions");
         } else if (page->action == AIR) {
             hint(187 + center_offset(), "X", "Refresh");
+        } else if (choosing_offline()) {
+            if (page->action == OFFLINE_SYNC)
+                hint(160, "X", "Clear");
+            hint(307 + center_offset(), "Y", "Sync");
         } else if (home && !(prefs.hidden & HIDE_GAMES))
             hint(195 + center_offset(), "X", "Games");
         else if (count && rows[active].action == ROM)
